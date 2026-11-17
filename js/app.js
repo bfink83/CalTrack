@@ -1,6 +1,6 @@
 import { BUILTIN_FOODS, groundBeefPer100, scale, round1, BEEF_MIN_FAT, BEEF_MAX_FAT } from './foods.js';
 import * as store from './store.js';
-import { prepareImage, scanWithClaude, scanOffline, energyCheck } from './scan.js';
+import { loadImage, cropToCanvas, canvasToBase64, scanWithClaude, scanOffline, energyCheck } from './scan.js';
 
 // ---------- state -----------------------------------------------------------
 let settings = store.getSettings();
@@ -251,9 +251,11 @@ function closeSheet() {
   document.body.style.overflow = '';
   $('#sheetBody').innerHTML = '';
 }
-$('#sheetBackdrop').addEventListener('click', closeSheet);
+// Dismissing a sheet during a scan cancels the scan too.
+const dismissSheet = () => (scan ? endScan() : closeSheet());
+$('#sheetBackdrop').addEventListener('click', () => dismissSheet());
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet();
+  if (e.key === 'Escape' && !$('#sheet').hidden) dismissSheet();
 });
 
 const DEFAULT_CHIPS = [[50], [100], [150], [200], [250]];
@@ -369,10 +371,22 @@ function manualSheet({ prefill = {}, onSave, extraButtons = '' } = {}) {
 $('#manualBtn').addEventListener('click', () => manualSheet());
 
 // ---------- scanning --------------------------------------------------------
+// Flow: photo → crop to the table → read (Claude or offline) → review → log.
+// Every step has Cancel; failed or doubtful reads offer Retry / Re-crop / type by hand.
 function effectiveScanMode() {
   if (settings.ocrMode === 'offline') return 'offline';
   if (settings.ocrMode === 'claude') return 'claude';
   return settings.apiKey ? 'claude' : 'offline';
+}
+
+let scan = null; // { img, url, rect, canvas, thumb, mode, attempt, token }
+let scanToken = 0;
+
+function endScan() {
+  scanToken++;
+  if (scan?.url) URL.revokeObjectURL(scan.url);
+  scan = null;
+  closeSheet();
 }
 
 $('#scanInput').addEventListener('change', async (ev) => {
@@ -385,55 +399,182 @@ $('#scanInput').addEventListener('change', async (ev) => {
     showView('settings');
     return;
   }
-  let img;
   try {
-    img = await prepareImage(file);
+    const { img, url } = await loadImage(file);
+    if (scan?.url) URL.revokeObjectURL(scan.url);
+    scan = { img, url, mode, attempt: 0 };
+    cropSheet();
   } catch (e) {
     toast(e.message);
-    return;
   }
-  runScan(img, mode);
 });
 
-async function runScan(img, mode) {
+/** Drag a box around the nutrition table. */
+function cropSheet() {
   const root = openSheet(`
-    <img class="sheet-photo" src="${img.dataUrl}" alt="Label photo" />
+    <h3>Frame the nutrition table</h3>
+    <p class="sub">Drag the box or its corners so it covers just the table (row names and numbers).</p>
+    <div class="crop-stage" id="cropStage">
+      <img src="${scan.url}" alt="Label photo" draggable="false" />
+      <div class="crop-box" id="cropBox">
+        <span class="crop-h nw" data-h="nw"></span><span class="crop-h ne" data-h="ne"></span>
+        <span class="crop-h sw" data-h="sw"></span><span class="crop-h se" data-h="se"></span>
+      </div>
+    </div>
+    <button class="btn primary" id="cropOk">Read label</button>
+    <div class="btn-row" style="margin-top:10px">
+      <button class="btn ghost" id="cropAll">Use whole photo</button>
+      <button class="btn ghost" id="cropCancel">Cancel</button>
+    </div>`);
+  const stage = $('#cropStage', root);
+  const boxEl = $('#cropBox', root);
+  const imgEl = $('img', stage);
+  let b = null; // box in displayed px
+
+  const draw = () => Object.assign(boxEl.style, { left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px' });
+  const init = () => {
+    const W = imgEl.clientWidth;
+    const H = imgEl.clientHeight;
+    if (scan.rect) {
+      const k = W / scan.img.naturalWidth;
+      b = { x: scan.rect.x * k, y: scan.rect.y * k, w: scan.rect.w * k, h: scan.rect.h * k };
+    } else {
+      b = { x: W * 0.1, y: H * 0.15, w: W * 0.8, h: H * 0.6 };
+    }
+    draw();
+  };
+  if (imgEl.complete && imgEl.clientWidth) init();
+  else imgEl.addEventListener('load', init, { once: true });
+
+  let drag = null;
+  stage.addEventListener('pointerdown', (e) => {
+    if (!b) return;
+    const handle = e.target.dataset?.h;
+    if (!handle && e.target !== boxEl) return;
+    e.preventDefault();
+    stage.setPointerCapture(e.pointerId);
+    drag = { handle, sx: e.clientX, sy: e.clientY, start: { ...b } };
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const W = imgEl.clientWidth;
+    const H = imgEl.clientHeight;
+    const dx = e.clientX - drag.sx;
+    const dy = e.clientY - drag.sy;
+    const s = drag.start;
+    const MIN = 40;
+    let { x, y, w, h } = s;
+    if (!drag.handle) {
+      x = Math.min(Math.max(0, s.x + dx), W - s.w);
+      y = Math.min(Math.max(0, s.y + dy), H - s.h);
+    } else {
+      if (drag.handle.includes('w')) {
+        x = Math.min(Math.max(0, s.x + dx), s.x + s.w - MIN);
+        w = s.x + s.w - x;
+      }
+      if (drag.handle.includes('e')) w = Math.min(Math.max(MIN, s.w + dx), W - s.x);
+      if (drag.handle.includes('n')) {
+        y = Math.min(Math.max(0, s.y + dy), s.y + s.h - MIN);
+        h = s.y + s.h - y;
+      }
+      if (drag.handle.includes('s')) h = Math.min(Math.max(MIN, s.h + dy), H - s.y);
+    }
+    b = { x, y, w, h };
+    draw();
+  });
+  const stop = () => (drag = null);
+  stage.addEventListener('pointerup', stop);
+  stage.addEventListener('pointercancel', stop);
+
+  $('#cropOk', root).addEventListener('click', () => {
+    if (!b) return;
+    const k = scan.img.naturalWidth / imgEl.clientWidth;
+    scan.rect = { x: b.x * k, y: b.y * k, w: b.w * k, h: b.h * k };
+    startScan();
+  });
+  $('#cropAll', root).addEventListener('click', () => {
+    scan.rect = null;
+    startScan();
+  });
+  $('#cropCancel', root).addEventListener('click', endScan);
+}
+
+function startScan() {
+  scan.canvas = cropToCanvas(scan.img, scan.rect);
+  const t = cropToCanvas(scan.canvas, null, 900);
+  scan.thumb = t.toDataURL('image/jpeg', 0.75);
+  scan.attempt = 0;
+  runScan();
+}
+
+async function runScan() {
+  const token = ++scanToken;
+  const { mode } = scan;
+  const root = openSheet(`
+    <img class="sheet-photo" src="${scan.thumb}" alt="Cropped label" />
     <div class="spinner"></div>
-    <p class="center" id="scanStatus">${mode === 'claude' ? 'Reading label with Claude…' : 'Reading label offline… (first run downloads ~15 MB)'}</p>`);
+    <p class="center" id="scanStatus">${mode === 'claude' ? 'Reading label with Claude…' : 'Starting offline reader… (first time downloads ~15 MB)'}</p>
+    <button class="btn ghost wide" id="scanCancel">Cancel</button>`);
+  $('#scanCancel', root).addEventListener('click', endScan);
+  const status = (m) => {
+    const s = $('#scanStatus', root);
+    if (s && token === scanToken) s.textContent = m;
+  };
   try {
-    const result =
-      mode === 'claude'
-        ? await scanWithClaude(img.base64, settings.apiKey)
-        : await scanOffline(img.blob, (p) => {
-            const s = $('#scanStatus', root);
-            if (s) s.textContent = `Reading label offline… ${Math.round(p * 100)}%`;
-          });
-    if ($('#sheet').hidden) return; // user dismissed
-    reviewSheet({ prefill: result, photo: img.dataUrl });
+    let result;
+    if (mode === 'claude') {
+      result = await scanWithClaude(canvasToBase64(scan.canvas), settings.apiKey);
+    } else {
+      result = await scanOffline(scan.canvas, { attempt: scan.attempt, onStatus: status });
+      scan.attempt = result.nextAttempt;
+      if (!result.found) throw new Error("Couldn't read any numbers from this photo.");
+    }
+    if (token !== scanToken) return; // cancelled
+    reviewSheet({ prefill: result, photo: scan.thumb, fromScan: true });
   } catch (e) {
-    if ($('#sheet').hidden) return;
-    const other = mode === 'claude' ? 'offline' : settings.apiKey ? 'claude' : null;
-    const r = openSheet(`
-      <img class="sheet-photo" src="${img.dataUrl}" alt="Label photo" />
-      <p class="warn">${esc(e.message || 'Scan failed')}</p>
-      ${other ? `<button class="btn ghost wide" id="tryOther">Try ${other === 'claude' ? 'Claude' : 'offline OCR'} instead</button>` : ''}
-      <button class="btn primary" id="enterManual" style="margin-top:10px">Enter values by hand</button>`);
-    $('#tryOther', r)?.addEventListener('click', () => runScan(img, other));
-    $('#enterManual', r).addEventListener('click', () =>
-      reviewSheet({ prefill: { name: '', basis: '100g', per100: { kcal: '', protein: '', carbs: '', fat: '' } }, photo: img.dataUrl }),
-    );
+    if (token !== scanToken) return;
+    failSheet(e.message || 'Scan failed');
   }
 }
 
+function failSheet(message) {
+  const other = scan.mode === 'claude' ? 'offline' : settings.apiKey ? 'claude' : null;
+  const r = openSheet(`
+    <img class="sheet-photo" src="${scan.thumb}" alt="Cropped label" />
+    <h3>Couldn't read the label</h3>
+    <p class="warn">${esc(message)}</p>
+    <p class="hint">Tips: fill the box with just the table, hold the phone flat-on to the carton, and avoid glare.</p>
+    <div class="btn-row">
+      <button class="btn primary" id="failRetry" style="width:auto">Retry</button>
+      <button class="btn ghost" id="failRecrop">Re-crop</button>
+    </div>
+    ${other ? `<button class="btn ghost wide" id="failOther" style="margin-top:0">Try ${other === 'claude' ? 'Claude' : 'the offline reader'} instead</button>` : ''}
+    <div class="btn-row" style="margin-top:10px">
+      <button class="btn ghost" id="failManual">Type values in</button>
+      <button class="btn ghost" id="failCancel">Cancel</button>
+    </div>`);
+  $('#failRetry', r).addEventListener('click', runScan);
+  $('#failRecrop', r).addEventListener('click', cropSheet);
+  $('#failOther', r)?.addEventListener('click', () => {
+    scan.mode = other;
+    scan.attempt = 0;
+    runScan();
+  });
+  $('#failManual', r).addEventListener('click', () =>
+    reviewSheet({ prefill: { name: '', basis: '100g', per100: { kcal: '', protein: '', carbs: '', fat: '' } }, photo: scan.thumb, fromScan: true }),
+  );
+  $('#failCancel', r).addEventListener('click', endScan);
+}
+
 /** Editable per-100 values (from a scan or an existing food) + grams → log. */
-function reviewSheet({ prefill, photo, editingId }) {
+function reviewSheet({ prefill, photo, editingId, fromScan = false }) {
   const p = prefill.per100;
   const editing = Boolean(editingId);
   const root = openSheet(`
     ${photo ? `<img class="sheet-photo" src="${photo}" alt="Label photo" />` : ''}
     <h3>${editing ? 'Edit food' : 'Check the label values'}</h3>
     ${prefill.engine ? `<p class="sub">Read by ${esc(prefill.engine)}. Fix anything that's off.</p>` : ''}
-    ${prefill.notes ? `<p class="warn">${esc(prefill.notes)}</p>` : ''}
+    ${prefill.notes ? `<p class="${prefill.energyOk ? 'okmsg' : 'warn'}">${esc(prefill.notes)}</p>` : ''}
     <label class="field"><span>Product name</span><input id="rName" value="${esc(prefill.name)}" placeholder="e.g. Tnuva cottage 5%" /></label>
     <label class="field"><span>Values are per</span>
       <select id="rBasis"><option value="100g">100 g</option><option value="100ml">100 ml</option></select></label>
@@ -450,7 +591,11 @@ function reviewSheet({ prefill, photo, editingId }) {
       <input type="number" inputmode="decimal" id="rGrams" placeholder="0" /></label>
     <div class="preview" id="rPreview"></div>`}
     <button class="btn primary" id="rOk">${editing ? 'Save food' : 'Log it'}</button>
-    ${editing ? '' : '<button class="btn ghost wide" id="rSaveOnly" style="margin-top:10px">Save to My Foods without logging</button>'}`);
+    ${editing ? '' : '<button class="btn ghost wide" id="rSaveOnly" style="margin-top:10px">Save to My Foods without logging</button>'}
+    ${fromScan ? `<div class="btn-row" style="margin-top:10px">
+      <button class="btn ghost" id="rRetry">Retry</button>
+      <button class="btn ghost" id="rRecrop">Re-crop</button>
+      <button class="btn ghost" id="rCancel">Cancel</button></div>` : ''}`);
 
   $('#rBasis', root).value = prefill.basis === '100ml' ? '100ml' : '100g';
   const read = () => ({
@@ -502,12 +647,19 @@ function reviewSheet({ prefill, photo, editingId }) {
     if (!g) return;
     if ($('#rSave', root).checked) saveFood(v);
     addEntry(entryFrom(v.name, v.per100, g, v.basis === '100ml' ? 'ml' : 'g'));
-    closeSheet();
+    if (fromScan) endScan();
+    else closeSheet();
     renderAdd();
   });
+  if (fromScan) {
+    $('#rRetry', root).addEventListener('click', runScan);
+    $('#rRecrop', root).addEventListener('click', cropSheet);
+    $('#rCancel', root).addEventListener('click', endScan);
+  }
   $('#rSaveOnly', root)?.addEventListener('click', () => {
     saveFood(read());
-    closeSheet();
+    if (fromScan) endScan();
+    else closeSheet();
     renderAdd();
     toast('Saved to My Foods');
   });

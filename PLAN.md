@@ -30,10 +30,19 @@ A mobile-first web app (installable to the home screen) that logs calories and m
   `{name, basis:"100g"|"100ml", kcal, protein, carbs, fat, sugar?, fiber?, sodium?, confidence}`.
   Prompt explains the Israeli label layout (per-100 g column vs. per-serving column, Hebrew terms).
   Server-side refusal fallback enabled (`fallbacks: "default"`).
-- **Fallback: Tesseract.js** fully on-device when no API key is set. Two passes: Hebrew finds the
-  rows (אנרגיה, חלבונים, פחמימות, שומנים; skips מתוכם sub-rows), English reads the digits (Tesseract's
-  Hebrew model misreads numbers). Numbers are matched to rows by vertical position, and the per-100 g
-  column is the one under the header containing "100". Values it can't place are left blank, not guessed.
+- **Crop step first**: the user drags a box around just the table (the whole carton photo reads badly).
+- **Offline (free): Tesseract.js**, fully on-device after a one-time ~15 MB download.
+  1. Cleanup: straighten (skew estimated from the row profile), local black/white threshold (handles
+     glare and shadow), erase table grid lines.
+  2. Hebrew pass finds the rows *by name* (אנרגיה, סך השומנים, סך הפחמימות, חלבונים; skips מתוכם / רוויות /
+     טראנס / סוכרים / נתרן…), so row order on the label doesn't matter.
+  3. English passes read the numbers; each joins its nearest row; per-100 column = under the "100" header.
+  4. Second look: each target row's slice of the number column is re-read as one digits-only line.
+  5. Calorie check (kcal ≈ 4P + 4C + 9F) picks among the readings and repairs dropped decimal points
+     ("33" → 3.3), max two repairs, within 10%. If nothing fits, it tries the next cleanup setting automatically.
+     Values it can't place are left blank, never guessed.
+- **Retry / Cancel everywhere**: the failure screen and review screen offer Retry (next cleanup setting, or
+  Claude again), Re-crop, Type values in, and Cancel (nothing is logged).
 - **Review step is mandatory**: extracted per-100 g values are editable before saving.
 - Scanned products are saved to **My Foods** so the same product is never scanned twice.
 
@@ -68,6 +77,7 @@ Checks: 5% → 137 kcal/21.4 P · 15% → 215/18.6 · 20% → 254/17.2 · 30% �
 ## 7. Verification (done)
 - Beef model vs. USDA raw 95/5…70/30: within 1 kcal and 0.1 g protein at every point.
 - Offline OCR on a rendered Hebrew label: 105 kcal / 11 P / 3.5 C / 5 F (correct per-100 g column, not per-serving).
+- Offline OCR on a real Tnuva milk photo (new-format row order, Arabic column, tilt): 60 / 3.3 / 4.95 / 3, on first read and on Retry.
 - Puppeteer at 390×844: scan → review → log → My Foods → Today totals; beef/built-in/manual logging; no console errors.
 - Claude path: SDK loads from CDN in the browser, bad key shows "Claude rejected the API key" and offers offline/manual.
 

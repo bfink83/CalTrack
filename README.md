@@ -15,7 +15,7 @@ Open the HTTPS URL in Safari, then Share → **Add to Home Screen**. It then wor
 
 ## Label scanning
 - **Claude (recommended):** paste an API key from https://console.anthropic.com in Settings. It reads Hebrew labels reliably for about 1¢ per scan. The key stays on this device.
-- **Offline:** free, runs on the phone (Tesseract OCR). It works on clear, flat, well-lit labels, but expect blanks or misreads on curved packaging.
+- **Offline (free):** runs on the phone. Crop tightly to the table; it finds rows by their Hebrew names and checks calories against the macros. Glare, steep angles or curved cartons can still cause blanks, so use Retry, Re-crop, or type the numbers in.
 
 Either way you confirm the numbers before anything is saved. Every scanned product is kept in **My Foods**, so you scan each product once.
 
