@@ -1,0 +1,74 @@
+// Device-local persistence (localStorage). Every access is guarded so the app
+// still runs (in-memory) if storage is blocked.
+
+const mem = new Map();
+const PREFIX = 'caltrack.';
+
+function get(key, fallback) {
+  try {
+    const raw = localStorage.getItem(PREFIX + key);
+    return raw == null ? fallback : JSON.parse(raw);
+  } catch {
+    return mem.has(key) ? mem.get(key) : fallback;
+  }
+}
+
+function set(key, value) {
+  mem.set(key, value);
+  try {
+    localStorage.setItem(PREFIX + key, JSON.stringify(value));
+  } catch { /* storage unavailable — keep in memory */ }
+}
+
+export const DEFAULT_SETTINGS = {
+  targets: { kcal: 2200, protein: 180, carbs: 200, fat: 70 },
+  apiKey: '',
+  ocrMode: 'auto', // auto | claude | offline
+  lastBeefFat: 15,
+};
+
+export function getSettings() {
+  const s = get('settings', {});
+  return { ...DEFAULT_SETTINGS, ...s, targets: { ...DEFAULT_SETTINGS.targets, ...(s.targets || {}) } };
+}
+export function saveSettings(s) { set('settings', s); }
+
+export function getFoods() { return get('foods', []); }
+export function saveFoods(list) { set('foods', list); }
+
+export function getLog(date) { return get('log.' + date, []); }
+export function saveLog(date, entries) { set('log.' + date, entries); }
+
+export function uid() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+}
+
+export function todayKey(d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+export function exportAll() {
+  const out = {};
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k.startsWith(PREFIX) && k !== PREFIX + 'settings') out[k] = localStorage.getItem(k);
+    }
+    // Export settings without the API key.
+    const s = getSettings();
+    out[PREFIX + 'settings'] = JSON.stringify({ ...s, apiKey: '' });
+  } catch { /* ignore */ }
+  return JSON.stringify({ app: 'caltrack', version: 1, data: out }, null, 2);
+}
+
+export function importAll(json) {
+  const parsed = JSON.parse(json);
+  if (parsed.app !== 'caltrack' || !parsed.data) throw new Error('Not a CalTrack backup');
+  const keepKey = getSettings().apiKey;
+  for (const [k, v] of Object.entries(parsed.data)) {
+    if (k.startsWith(PREFIX)) localStorage.setItem(k, v);
+  }
+  const s = getSettings();
+  if (!s.apiKey && keepKey) saveSettings({ ...s, apiKey: keepKey });
+}

@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f766e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="CalTrack" />
+  <title>CalTrack</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon-180.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <button class="icon-btn" id="prevDay" aria-label="Previous day">‹</button>
+    <button class="date-label" id="dateLabel">Today</button>
+    <button class="icon-btn" id="nextDay" aria-label="Next day">›</button>
+  </header>
+
+  <main>
+    <!-- TODAY -->
+    <section class="view" id="view-today">
+      <div class="card summary">
+        <div class="ring-wrap">
+          <svg viewBox="0 0 120 120" class="ring" aria-hidden="true">
+            <circle cx="60" cy="60" r="52" class="ring-bg" />
+            <circle cx="60" cy="60" r="52" class="ring-fg" id="ringFg" />
+          </svg>
+          <div class="ring-text">
+            <div class="ring-num" id="kcalLeft">0</div>
+            <div class="ring-sub" id="kcalLeftLabel">kcal left</div>
+          </div>
+        </div>
+        <div class="summary-side">
+          <div class="eaten"><span id="kcalEaten">0</span> / <span id="kcalTarget">0</span> kcal</div>
+          <div class="macro" data-m="protein">
+            <div class="macro-head"><span>Protein</span><span class="macro-val"></span></div>
+            <div class="bar"><div class="bar-fill"></div></div>
+          </div>
+          <div class="macro" data-m="carbs">
+            <div class="macro-head"><span>Carbs</span><span class="macro-val"></span></div>
+            <div class="bar"><div class="bar-fill"></div></div>
+          </div>
+          <div class="macro" data-m="fat">
+            <div class="macro-head"><span>Fat</span><span class="macro-val"></span></div>
+            <div class="bar"><div class="bar-fill"></div></div>
+          </div>
+        </div>
+      </div>
+
+      <h2 class="section-title">Logged</h2>
+      <ul class="list" id="entryList"></ul>
+      <p class="empty" id="emptyLog">Nothing logged yet. Tap <strong>Add</strong> below.</p>
+    </section>
+
+    <!-- ADD -->
+    <section class="view" id="view-add" hidden>
+      <p class="adding-to" id="addingTo" hidden></p>
+
+      <label class="card scan-card" for="scanInput">
+        <span class="scan-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3.5"/></svg>
+        </span>
+        <span>
+          <strong>Scan nutrition label</strong>
+          <small id="scanModeHint">Photo of the ערכים תזונתיים table</small>
+        </span>
+      </label>
+      <input type="file" id="scanInput" accept="image/*" capture="environment" hidden />
+
+      <div class="card beef">
+        <div class="card-head">
+          <h3>Ground beef</h3>
+          <div class="seg" role="radiogroup" aria-label="Raw or cooked">
+            <button class="seg-btn active" data-state="raw" role="radio" aria-checked="true">Raw</button>
+            <button class="seg-btn" data-state="cooked" role="radio" aria-checked="false">Cooked</button>
+          </div>
+        </div>
+        <div class="field-row">
+          <label class="field">
+            <span>Fat %</span>
+            <input type="number" id="beefFat" inputmode="decimal" min="3" max="30" step="1" />
+          </label>
+          <label class="field">
+            <span>Grams</span>
+            <input type="number" id="beefGrams" inputmode="decimal" min="0" placeholder="e.g. 200" />
+          </label>
+        </div>
+        <input type="range" id="beefFatRange" min="3" max="30" step="1" aria-label="Fat percentage" />
+        <div class="per100" id="beefPer100"></div>
+        <div class="preview" id="beefPreview"></div>
+        <p class="hint" id="beefHint"></p>
+        <button class="btn primary" id="beefLog">Log ground beef</button>
+      </div>
+
+      <h2 class="section-title">Meats &amp; basics</h2>
+      <ul class="list tap" id="builtinList"></ul>
+
+      <h2 class="section-title">My foods <small>(from scanned labels)</small></h2>
+      <ul class="list tap" id="myFoodList"></ul>
+      <p class="empty" id="emptyFoods">Scanned products are saved here so you only scan each one once.</p>
+
+      <button class="btn ghost wide" id="manualBtn">+ Manual entry</button>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="view" id="view-settings" hidden>
+      <div class="card">
+        <h3>Daily targets</h3>
+        <div class="field-grid">
+          <label class="field"><span>Calories</span><input type="number" inputmode="numeric" id="tKcal" /></label>
+          <label class="field"><span>Protein g</span><input type="number" inputmode="numeric" id="tProtein" /></label>
+          <label class="field"><span>Carbs g</span><input type="number" inputmode="numeric" id="tCarbs" /></label>
+          <label class="field"><span>Fat g</span><input type="number" inputmode="numeric" id="tFat" /></label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Label scanning</h3>
+        <label class="field">
+          <span>Claude API key <small>(stored only on this device)</small></span>
+          <input type="password" id="apiKey" autocomplete="off" placeholder="sk-ant-…" />
+        </label>
+        <label class="field">
+          <span>Scan engine</span>
+          <select id="ocrMode">
+            <option value="auto">Auto — Claude if a key is set, else offline</option>
+            <option value="claude">Claude only (most accurate)</option>
+            <option value="offline">Offline only (free, less accurate)</option>
+          </select>
+        </label>
+        <p class="hint">Claude reads Hebrew labels reliably (~1¢ per scan). Offline mode runs on your phone using Tesseract OCR. It's free but often misreads, so check every number. Either way, you review the values before anything is saved.</p>
+      </div>
+
+      <div class="card">
+        <h3>Backup</h3>
+        <div class="btn-row">
+          <button class="btn ghost" id="exportBtn">Export</button>
+          <label class="btn ghost" for="importInput">Import</label>
+          <input type="file" id="importInput" accept="application/json,.json" hidden />
+        </div>
+        <p class="hint">Data lives in this browser only. Export now and then to keep a copy (the API key is never exported).</p>
+      </div>
+
+      <div class="card">
+        <h3>Data sources</h3>
+        <p class="hint">Meat and egg values come from USDA FoodData Central (SR Legacy), per 100 g.
+          Raw ground beef follows USDA's raw entries from 95/5 to 70/30, which are linear in fat %.
+          Cooked ground beef interpolates USDA's pan-browned 93/7 and 70/30 entries. It's approximate
+          because the amount of fat that renders out varies, so weigh beef raw when you can.</p>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar">
+    <button class="tab active" data-view="today">
+      <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0"/><path d="M12 7v5l3 2"/></svg>
+      <span>Today</span>
+    </button>
+    <button class="tab" data-view="add">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      <span>Add</span>
+    </button>
+    <button class="tab" data-view="settings">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      <span>Settings</span>
+    </button>
+  </nav>
+
+  <!-- Bottom sheet (reused for amount / scan review / manual / edit) -->
+  <div class="sheet-backdrop" id="sheetBackdrop" hidden></div>
+  <div class="sheet" id="sheet" role="dialog" aria-modal="true" hidden>
+    <div class="sheet-grip"></div>
+    <div id="sheetBody"></div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+# Static site, no build step: Netlify publishes the repo root as-is.
+[build]
+  publish = "."
+  command = ""
+
+# Always fetch the latest service worker so app updates reach installed phones.
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
