@@ -360,13 +360,56 @@ function estimateSkew(bin, W, H) {
   return (-best * Math.PI) / 180;
 }
 
+/**
+ * Is this light text on a dark background? Split the brightness histogram in two (Otsu);
+ * text is always the minority, so if the bright side is the minority, the text is light.
+ * Exported for testing.
+ */
+export function isLightOnDark(gray) {
+  const hist = new Float64Array(256);
+  for (let i = 0; i < gray.length; i++) hist[Math.max(0, Math.min(255, Math.round(gray[i])))]++;
+  const total = gray.length;
+  let sum = 0;
+  for (let t = 0; t < 256; t++) sum += t * hist[t];
+  let sumB = 0;
+  let wB = 0;
+  let best = 0;
+  let thr = 128;
+  for (let t = 0; t < 256; t++) {
+    wB += hist[t];
+    if (!wB) continue;
+    const wF = total - wB;
+    if (!wF) break;
+    sumB += t * hist[t];
+    const mB = sumB / wB;
+    const mF = (sum - sumB) / wF;
+    const between = wB * wF * (mB - mF) ** 2;
+    if (between > best) {
+      best = between;
+      thr = t;
+    }
+  }
+  let bright = 0;
+  for (let i = 0; i < gray.length; i++) if (gray[i] > thr) bright++;
+  return bright / total < 0.42;
+}
+
 /** Straighten + clean the image for OCR. Returns a black-on-white canvas. */
 export function cleanForOcr(src, v = OFFLINE_VARIANTS[0]) {
   const W = v.width;
   const H = Math.round((src.height * W) / src.width);
-  let bin = binarize(grayFrom(src, W, H), W, H, v.win, v.C);
+  // White text on a dark background (e.g. black snack bags): flip to dark-on-light first,
+  // since the cleanup and Tesseract both expect dark text.
+  const first = grayFrom(src, W, H);
+  const invert = isLightOnDark(first);
+  const gray = (angle) => {
+    const g = angle ? grayFrom(src, W, H, angle) : first;
+    if (invert) for (let i = 0; i < g.length; i++) g[i] = 255 - g[i];
+    return g;
+  };
+  let bin = binarize(gray(0), W, H, v.win, v.C);
   const angle = estimateSkew(bin, W, H);
-  if (Math.abs(angle) > 0.003) bin = binarize(grayFrom(src, W, H, angle), W, H, v.win, v.C);
+  if (Math.abs(angle) > 0.003) bin = binarize(gray(angle), W, H, v.win, v.C);
   if (v.lines) eraseLines(bin, W, H);
   const c = document.createElement('canvas');
   c.width = W;
@@ -491,36 +534,58 @@ async function readOnce(canvas, attempt, onStatus) {
     try {
       for (const a of layout.anchors) {
         const key = a.key && layout.targets[a.key] === a ? a.key : null;
-        const cy = a.cy - layout.offset;
-        const h = layout.rowH * 0.85;
         const left = Math.max(0, layout.colX - W * 0.11);
         const right = Math.min(a.x0 - 5, layout.colX + W * 0.11, W);
-        const top = Math.max(0, cy - h / 2);
-        const height = Math.min(h, H - top);
-        if (right - left < 20 || height < 10) continue;
-        const rect = { left: Math.round(left), top: Math.round(top), width: Math.round(right - left), height: Math.round(height) };
-        // Single-line mode first; lone digits (e.g. protein "4") often need single-word / raw-line mode.
-        let n = null;
-        let data = null;
-        for (const psm of ['7', '8', '13']) {
+        if (right - left < 20) continue;
+        // Centre the band on the actual line of ink in the number column nearest this row
+        // (the Hebrew word's position can be off by part of a row); fall back to the estimate.
+        // Two bands: the line of ink actually found nearest this row, and the band estimated
+        // from the Hebrew word's position. Each works on labels where the other misses.
+        const guess = a.cy - layout.offset;
+        const bands = [];
+        const found = numberBand(ink, W, H, Math.round(left), Math.round(right), guess, layout.rowH);
+        if (found) bands.push(found);
+        const eh = layout.rowH * 0.85;
+        if (!found || Math.abs(found.top + found.height / 2 - guess) > eh * 0.15) bands.push({ top: guess - eh / 2, height: eh });
+        // Three reading modes (single line, single word, raw line) per band. Lone or slanted
+        // digits often read right in only one of them. Target rows keep every distinct reading
+        // and let the calorie check choose; other rows (chips) take the first one.
+        let first = null;
+        const tries = [];
+        for (const bd of bands) {
+          const top = Math.max(0, bd.top);
+          const height = Math.min(bd.height, H - top);
+          if (height < 10) continue;
+          const rect = { left: Math.round(left), top: Math.round(top), width: Math.round(right - left), height: Math.round(height) };
+          for (const psm of ['7', '8', '13']) tries.push([rect, psm]);
+        }
+        for (const [rect, psm] of tries) {
+          if (first && !key) break;
           await eng.setParameters({ tessedit_pageseg_mode: psm });
-          data = (await eng.recognize(clean, { rectangle: rect }, { blocks: true, text: true })).data;
-          n = parseNumber(data.text);
-          if (n) break;
-        }
-        if (!n) continue;
-        if (!n.dot && key !== 'kcal') {
-          // Read without a decimal point: check the gaps between its digits for a dot.
-          // The dot-less reading stays as a fallback; the calorie check decides between them.
-          const symbols = linesOf(data).flatMap((l) => l.words.flatMap((w) => (w.symbols || []).map((s) => ({ text: s.text, bbox: box(s.bbox) }))));
-          const dotted = findDecimal(symbols, n, ink, W, H, rect);
-          if (dotted) {
-            if (key) (readings[key] ||= []).push(n);
-            n = dotted;
+          const data = (await eng.recognize(clean, { rectangle: rect }, { blocks: true, text: true })).data;
+          let n = parseNumber(data.text);
+          if (!n) continue;
+          if (!n.dot && key !== 'kcal' && /^0\d+$/.test(n.s)) {
+            // "05" / "02": a number never starts with 0 unless it's 0.something whose dot was lost.
+            if (key) addReading(readings, key, n);
+            const t = '0.' + n.s.slice(1);
+            n = { v: Number(t), dot: true, s: t };
           }
+          if (!n.dot && key !== 'kcal') {
+            // Read without a decimal point: look for a dot between its digits.
+            // The dot-less reading stays as a fallback; the calorie check decides between them.
+            const symbols = linesOf(data).flatMap((l) => l.words.flatMap((w) => (w.symbols || []).map((s) => ({ text: s.text, bbox: box(s.bbox) }))));
+            const dotted = findDecimal(symbols, n, ink, W, H, rect);
+            if (dotted) {
+              if (key) addReading(readings, key, n);
+              n = dotted;
+            }
+          }
+          if (!first) first = n;
+          if (key) addReading(readings, key, n);
         }
-        if (key) (readings[key] ||= []).push(n);
-        rowNums.push({ cy: a.cy, key, n });
+        if (!first) continue;
+        rowNums.push({ cy: a.cy, key, n: first });
       }
     } finally {
       await eng.setParameters({ tessedit_char_whitelist: '' });
@@ -642,6 +707,54 @@ export function findDecimal(symbols, n, ink, W, H, area) {
   return { v: Number(t), dot: true, s: t, found: 'dot' };
 }
 
+/**
+ * Find the line of ink (a number) in the column [left, right] nearest to y = `cy`.
+ * Uses the row-by-row ink count; leftover bits of vertical table lines are treated as
+ * background. Returns { top, height } with padding, or null.
+ */
+function numberBand(ink, W, H, left, right, cy, rowH) {
+  const y0 = Math.max(0, Math.round(cy - rowH * 1.1));
+  const y1 = Math.min(H - 1, Math.round(cy + rowH * 1.1));
+  const prof = [];
+  for (let y = y0; y <= y1; y++) {
+    let c = 0;
+    for (let x = left; x < right; x++) c += ink[y * W + x];
+    prof.push(c);
+  }
+  const base = median(prof) ?? 0;
+  const thr = base + Math.max(4, (right - left) * 0.012);
+  const segs = [];
+  let s = -1;
+  let gap = 0;
+  for (let i = 0; i <= prof.length; i++) {
+    const on = i < prof.length && prof[i] > thr;
+    if (on) {
+      if (s < 0) s = i;
+      gap = 0;
+    } else if (s >= 0 && ++gap > 3) {
+      segs.push([s, i - gap]);
+      s = -1;
+      gap = 0;
+    }
+  }
+  if (s >= 0) segs.push([s, prof.length - 1]);
+  const ok = segs
+    .map(([a, b]) => ({ top: y0 + a, bot: y0 + b }))
+    // A real number line is shorter than a row; taller means neighbouring rows merged.
+    .filter((g) => g.bot - g.top >= rowH * 0.18 && g.bot - g.top <= rowH * 0.8);
+  if (!ok.length) return null;
+  const best = ok.reduce((p, q) => (Math.abs((q.top + q.bot) / 2 - cy) < Math.abs((p.top + p.bot) / 2 - cy) ? q : p));
+  if (Math.abs((best.top + best.bot) / 2 - cy) > rowH * 0.75) return null;
+  const pad = (best.bot - best.top) * 0.2 + 4;
+  return { top: best.top - pad, height: best.bot - best.top + 2 * pad };
+}
+
+/** Add a reading for a field unless the same value (and dot-ness) is already there. */
+function addReading(readings, key, n) {
+  const list = (readings[key] ||= []);
+  if (!list.some((r) => r.v === n.v && r.dot === n.dot)) list.push(n);
+}
+
 function parseNumber(text) {
   const toks = String(text).replace(/,/g, '.').match(/\d{1,4}(?:\.\d{1,2})?/g);
   if (!toks) return null;
@@ -696,6 +809,8 @@ export function resolveValues(readings) {
         out.push({ v: r.v / 10, fix: 1, alt });
         out.push({ v: r.v / 100, fix: 1, alt });
       }
+      // (Single digits are not shifted: "1" → 0.1 would let rounding on labels pick wrong
+      // values. A lost "0." shows up as "05", which the reader already turns into 0.5.)
     }
     return out;
   };
