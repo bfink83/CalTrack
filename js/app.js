@@ -713,7 +713,18 @@ function reviewSheet({ prefill, photo, editingId, fromScan = false }) {
   $$('#rNums .chip', root).forEach((chip) =>
     chip.addEventListener('click', () => {
       if (!target) target = macroBoxes.find((b) => b.value === '') || macroBoxes[0];
-      target.value = chip.dataset.v;
+      // Dropped decimal point? A macro can't supply more calories than the food has:
+      // fat "43" at 80 kcal (= 387 kcal) must be 4.3.
+      let v = Number(chip.dataset.v);
+      const perGram = [0, 4, 4, 9][macroBoxes.indexOf(target)];
+      const kcal = num(macroBoxes[0].value);
+      if (perGram && kcal > 0 && !chip.dataset.v.includes('.') && v * perGram > kcal * 1.1) {
+        const orig = v;
+        while (v >= 10 && v * perGram > kcal * 1.1) v = Math.round((v / 10) * 100) / 100;
+        if (v * perGram <= kcal * 1.1) toast(`Adjusted ${orig} → ${v} (a missing decimal point)`);
+        else v = orig;
+      }
+      target.value = String(v);
       target.dispatchEvent(new Event('input'));
       target = macroBoxes.find((b) => b.value === '') || null; // move on to the next empty box
       mark();

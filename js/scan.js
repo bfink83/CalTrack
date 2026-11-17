@@ -481,6 +481,10 @@ async function readOnce(canvas, attempt, onStatus) {
   // Second look: read every row's slice of the number column as a single digits-only line.
   // Target rows feed the readings; all rows feed the tap-to-fill chips (top to bottom).
   const rowNums = []; // { cy, key, n }
+  // Ink map of the cleaned image (1 = black), for the decimal-point hunter.
+  const px = clean.getContext('2d').getImageData(0, 0, W, H).data;
+  const ink = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) ink[i] = px[i * 4] < 128 ? 1 : 0;
   if (layout.colX != null) {
     onStatus?.('Double-checking each row…');
     await eng.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789.,' });
@@ -497,12 +501,24 @@ async function readOnce(canvas, attempt, onStatus) {
         const rect = { left: Math.round(left), top: Math.round(top), width: Math.round(right - left), height: Math.round(height) };
         // Single-line mode first; lone digits (e.g. protein "4") often need single-word / raw-line mode.
         let n = null;
+        let data = null;
         for (const psm of ['7', '8', '13']) {
           await eng.setParameters({ tessedit_pageseg_mode: psm });
-          n = parseNumber((await eng.recognize(clean, { rectangle: rect })).data.text);
+          data = (await eng.recognize(clean, { rectangle: rect }, { blocks: true, text: true })).data;
+          n = parseNumber(data.text);
           if (n) break;
         }
         if (!n) continue;
+        if (!n.dot && key !== 'kcal') {
+          // Read without a decimal point: check the gaps between its digits for a dot.
+          // The dot-less reading stays as a fallback; the calorie check decides between them.
+          const symbols = linesOf(data).flatMap((l) => l.words.flatMap((w) => (w.symbols || []).map((s) => ({ text: s.text, bbox: box(s.bbox) }))));
+          const dotted = findDecimal(symbols, n, ink, W, H, rect);
+          if (dotted) {
+            if (key) (readings[key] ||= []).push(n);
+            n = dotted;
+          }
+        }
         if (key) (readings[key] ||= []).push(n);
         rowNums.push({ cy: a.cy, key, n });
       }
@@ -539,11 +555,98 @@ async function readOnce(canvas, attempt, onStatus) {
 
 const label = (k) => ({ kcal: 'calories', protein: 'protein', carbs: 'carbs', fat: 'fat' }[k]);
 
+/**
+ * Decimal-point hunter. Tesseract often drops the small dot in "4.3" on bold/condensed fonts.
+ * Works on the cleaned (black/white) image itself rather than Tesseract's letter boxes (which
+ * swallow the dot): find the separate ink shapes around the number. Digits are tall shapes; a
+ * decimal point is a small, squarish shape sitting on the baseline between two of them. If the
+ * tall shapes match the digit count, the dot's position says where the point goes.
+ * Returns a dotted reading, or null if there's no single clear dot. Exported for testing.
+ */
+export function findDecimal(symbols, n, ink, W, H, area) {
+  const digitsStr = n.s ?? String(n.v);
+  if (!/^\d{2,5}$/.test(digitsStr)) return null;
+  // Search area: around Tesseract's digit boxes if it gave any, else the given strip.
+  const boxes = symbols.filter((s) => /^\d$/.test(s.text)).map((s) => s.bbox);
+  let r = area;
+  if (boxes.length) {
+    const x0 = Math.min(...boxes.map((b) => b.x0));
+    const x1 = Math.max(...boxes.map((b) => b.x1));
+    const y0 = Math.min(...boxes.map((b) => b.y0));
+    const y1 = Math.max(...boxes.map((b) => b.y1));
+    const h = y1 - y0;
+    r = { left: x0 - h * 0.4, top: y0 - h * 0.25, width: x1 - x0 + h * 0.8, height: h * 1.5 };
+  }
+  if (!r) return null;
+  const X0 = Math.max(0, Math.floor(r.left));
+  const Y0 = Math.max(0, Math.floor(r.top));
+  const X1 = Math.min(W - 1, Math.ceil(r.left + r.width));
+  const Y1 = Math.min(H - 1, Math.ceil(r.top + r.height));
+
+  // Connected ink shapes (8-neighbour) inside the search area.
+  const seen = new Uint8Array((X1 - X0 + 1) * (Y1 - Y0 + 1));
+  const idx = (x, y) => (y - Y0) * (X1 - X0 + 1) + (x - X0);
+  const shapes = [];
+  for (let y = Y0; y <= Y1; y++) {
+    for (let x = X0; x <= X1; x++) {
+      if (!ink[y * W + x] || seen[idx(x, y)]) continue;
+      const s = { x0: x, x1: x, y0: y, y1: y, n: 0 };
+      const stack = [x, y];
+      seen[idx(x, y)] = 1;
+      while (stack.length) {
+        const cy = stack.pop();
+        const cx = stack.pop();
+        s.n++;
+        if (cx < s.x0) s.x0 = cx;
+        if (cx > s.x1) s.x1 = cx;
+        if (cy < s.y0) s.y0 = cy;
+        if (cy > s.y1) s.y1 = cy;
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = cx + dx;
+            const ny = cy + dy;
+            if (nx < X0 || nx > X1 || ny < Y0 || ny > Y1 || !ink[ny * W + nx] || seen[idx(nx, ny)]) continue;
+            seen[idx(nx, ny)] = 1;
+            stack.push(nx, ny);
+          }
+      }
+      shapes.push(s);
+    }
+  }
+  const height = (s) => s.y1 - s.y0 + 1;
+  const width = (s) => s.x1 - s.x0 + 1;
+  const tallest = Math.max(0, ...shapes.map(height));
+  if (tallest < 8) return null;
+  // Digits: tall shapes. Ignore shapes touching the search-area edge (neighbouring text, lines).
+  const digits = shapes.filter((s) => height(s) >= tallest * 0.6).sort((a, b) => a.x0 - b.x0);
+  if (digits.length !== digitsStr.length) return null; // shapes don't match the reading: don't guess
+  const Hd = median(digits.map(height));
+  const baseline = median(digits.map((s) => s.y1));
+  const dots = shapes.filter((s) => {
+    const cx = (s.x0 + s.x1) / 2;
+    return (
+      height(s) <= Hd * 0.3 &&
+      width(s) <= Hd * 0.35 &&
+      height(s) >= Hd * 0.06 &&
+      s.n >= Math.max(3, (Hd * 0.06) ** 2) &&
+      Math.abs(s.y1 - baseline) <= Hd * 0.15 && // sits on the baseline
+      width(s) / height(s) < 2.2 && // squarish, not a dash
+      cx > digits[0].x1 && cx < digits[digits.length - 1].x0 // between digits
+    );
+  });
+  if (dots.length !== 1) return null; // none, or ambiguous
+  const dcx = (dots[0].x0 + dots[0].x1) / 2;
+  const before = digits.filter((d) => (d.x0 + d.x1) / 2 < dcx).length;
+  if (before < 1 || before >= digitsStr.length) return null;
+  const t = digitsStr.slice(0, before) + '.' + digitsStr.slice(before);
+  return { v: Number(t), dot: true, s: t, found: 'dot' };
+}
+
 function parseNumber(text) {
   const toks = String(text).replace(/,/g, '.').match(/\d{1,4}(?:\.\d{1,2})?/g);
   if (!toks) return null;
   const t = toks.find((x) => x.includes('.')) || toks[0];
-  return { v: Number(t), dot: t.includes('.') };
+  return { v: Number(t), dot: t.includes('.'), s: t };
 }
 
 /** Default pick when calories can't arbitrate: a dotted reading, else the longest. */
