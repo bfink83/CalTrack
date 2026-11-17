@@ -220,3 +220,16 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 2px 0 10
 .linkbtn { background: none; border: 0; padding: 0 0 10px; color: var(--accent); font-size: 14px; text-decoration: underline; cursor: pointer; }
 .seen-img { display: block; width: 100%; border-radius: 10px; border: 1px solid var(--line); margin-bottom: 12px; }
 .okmsg { background: var(--accent-soft); color: var(--text); border-radius: 10px; padding: 8px 10px; font-size: 13px; margin: 0 0 10px; }
+
+/* tap-to-fill numbers */
+.numpick { background: var(--bg); border-radius: 12px; padding: 10px 10px 2px; margin: -2px 0 12px; }
+.numpick > span { display: block; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+.numpick .chips { margin: 0 0 8px; }
+.numpick .chip { background: var(--card); font-variant-numeric: tabular-nums; min-width: 44px; min-height: 36px; }
+.field input.picking { outline: 2px solid var(--accent); outline-offset: -1px; background: var(--accent-soft); }
+
+/* crop magnifier */
+.loupe { position: absolute; width: 120px; height: 120px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 4px 18px rgba(0,0,0,.45); background-repeat: no-repeat; background-color: #000; pointer-events: none; z-index: 2; overflow: hidden; }
+.loupe::before, .loupe::after { content: ""; position: absolute; background: var(--accent); }
+.loupe::before { left: 50%; top: 22%; bottom: 22%; width: 2px; transform: translateX(-50%); }
+.loupe::after { top: 50%; left: 22%; right: 22%; height: 2px; transform: translateY(-50%); }

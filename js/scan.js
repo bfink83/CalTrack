@@ -27,9 +27,10 @@ export function loadImage(file) {
   });
 }
 
-/** Crop (rect in natural pixels; null = whole image) and cap the long side. */
+/** Crop (rect in natural pixels; null = whole image) and cap the long side. Accepts an <img> or a canvas. */
 export function cropToCanvas(img, rect, maxSide = 2400) {
-  const r = rect || { x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight };
+  // <img> has naturalWidth; a canvas only has width (using naturalWidth here made the preview blank).
+  const r = rect || { x: 0, y: 0, w: img.naturalWidth || img.width, h: img.naturalHeight || img.height };
   const k = Math.min(1, maxSide / Math.max(r.w, r.h));
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(r.w * k));
@@ -433,27 +434,77 @@ async function readOnce(canvas, attempt, onStatus) {
     bbox: box(l.bbox),
     words: l.words.map((w) => ({ text: w.text, bbox: box(w.bbox) })),
   }));
-  const layout = parseLabel(hebLines, engWords, W, H);
+  let layout = parseLabel(hebLines, engWords, W, H);
+
+  // Second look at row names: if a target row is missing, re-read each unnamed row's Hebrew
+  // as a single line (much more accurate than whole-page reading) and classify it again.
+  const wanted = ['kcal', 'protein', 'carbs', 'fat'];
+  if (wanted.some((k) => !layout.targets[k]) && layout.colX != null) {
+    onStatus?.('Double-checking row names…');
+    await heb.setParameters({ tessedit_pageseg_mode: '7' });
+    let changed = false;
+    const left = Math.min(W - 20, layout.colX + W * 0.06);
+    const found = new Set(Object.keys(layout.targets));
+    for (const a of layout.anchors) {
+      if (a.key) continue;
+      if (wanted.every((k) => found.has(k))) break;
+      // Try the row band as placed, then nudged up/down (rows near a border often read empty),
+      // single-line mode first, then block mode.
+      const tries = [[0, '7'], [-0.2, '7'], [0.2, '7'], [0, '6']];
+      for (const [shift, psm] of tries) {
+        const top = Math.max(0, a.cy + shift * layout.rowH - layout.rowH * 0.45);
+        const height = Math.min(layout.rowH * 0.9, H - top);
+        if (height < 10) continue;
+        const rect = { left: Math.round(left), top: Math.round(top), width: Math.round(W - left), height: Math.round(height) };
+        await heb.setParameters({ tessedit_pageseg_mode: psm });
+        const text = (await heb.recognize(clean, { rectangle: rect })).data.text.replace(/\s+/g, ' ').trim();
+        const words = text.split(' ').filter((t) => (t.match(/[א-ת]/g) || []).length >= 3);
+        if (!words.length) continue;
+        const bbox = { x0: a.x0, x1: a.x0 + 1, y0: a.cy - 1, y1: a.cy + 1 };
+        const { key } = classifyRow(words.map((t) => ({ text: t, bbox })));
+        if (key && !found.has(key)) {
+          // Replace that line's words with the clearer reading (keeping its position).
+          hebLines[a.lineIndex] = { ...hebLines[a.lineIndex], words: words.map((t) => ({ text: t, bbox })) };
+          found.add(key);
+          changed = true;
+        }
+        break; // got readable Hebrew for this row: done with it, whether or not it's a target
+      }
+    }
+    if (changed) layout = parseLabel(hebLines, engWords, W, H);
+  }
+
   // Every reading per field is kept; the calorie check picks the consistent combination.
   const readings = {};
   for (const [k, n] of Object.entries(layout.picked)) readings[k] = [{ v: n.v, dot: n.dot }];
 
-  // Second look: read each target row's slice of the number column as a single digits-only line.
+  // Second look: read every row's slice of the number column as a single digits-only line.
+  // Target rows feed the readings; all rows feed the tap-to-fill chips (top to bottom).
+  const rowNums = []; // { cy, key, n }
   if (layout.colX != null) {
     onStatus?.('Double-checking each row…');
     await eng.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789.,' });
     try {
-      for (const [key, t] of Object.entries(layout.targets)) {
-        const cy = t.cy - layout.offset;
+      for (const a of layout.anchors) {
+        const key = a.key && layout.targets[a.key] === a ? a.key : null;
+        const cy = a.cy - layout.offset;
         const h = layout.rowH * 0.85;
         const left = Math.max(0, layout.colX - W * 0.11);
-        const right = Math.min(t.x0 - 5, layout.colX + W * 0.11, W);
+        const right = Math.min(a.x0 - 5, layout.colX + W * 0.11, W);
         const top = Math.max(0, cy - h / 2);
         const height = Math.min(h, H - top);
         if (right - left < 20 || height < 10) continue;
         const rect = { left: Math.round(left), top: Math.round(top), width: Math.round(right - left), height: Math.round(height) };
-        const n = parseNumber((await eng.recognize(clean, { rectangle: rect })).data.text);
-        if (n) (readings[key] ||= []).push(n);
+        // Single-line mode first; lone digits (e.g. protein "4") often need single-word / raw-line mode.
+        let n = null;
+        for (const psm of ['7', '8', '13']) {
+          await eng.setParameters({ tessedit_pageseg_mode: psm });
+          n = parseNumber((await eng.recognize(clean, { rectangle: rect })).data.text);
+          if (n) break;
+        }
+        if (!n) continue;
+        if (key) (readings[key] ||= []).push(n);
+        rowNums.push({ cy: a.cy, key, n });
       }
     } finally {
       await eng.setParameters({ tessedit_char_whitelist: '' });
@@ -461,6 +512,11 @@ async function readOnce(canvas, attempt, onStatus) {
   }
 
   const { values, energyOk } = resolveValues(readings);
+  // Chips: each row's number in label order (target rows show the checked value).
+  const labelNumbers = rowNums
+    .sort((x, y) => x.cy - y.cy)
+    .map((r) => (r.key && values[r.key] != null ? values[r.key] : r.n.v))
+    .filter((v, i, arr) => i === 0 || v !== arr[i - 1]);
   const fields = ['kcal', 'protein', 'carbs', 'fat'];
   const missing = fields.filter((k) => values[k] == null);
   return {
@@ -476,6 +532,7 @@ async function readOnce(canvas, attempt, onStatus) {
         : "Calories don't match the macros, so something may be misread. Check each number, or tap Retry.",
     energyOk,
     engine: 'Offline reader',
+    labelNumbers: labelNumbers.length ? labelNumbers : layout.columnNums,
     cleaned: clean, // canvas: what the reader actually looked at (shown on request)
   };
 }
@@ -559,15 +616,58 @@ export function resolveValues(readings) {
   };
 }
 
-// Row names (tolerant of common OCR slips and cropped first letters).
-const ROWS = [
-  ['kcal', /אנרג|נרגי|קלור|לוריו/],
-  ['protein', /חלבו|לבונ/],
-  ['carbs', /פחמ|חמימ|פחפ|מימות/],
-  ['fat', /שומנ|שומן|השומ/],
-];
+// Row names, matched fuzzily: Tesseract often drops or swaps a Hebrew letter
+// ("קלוריות" → "קורות", "השומנים" → "השמניום").
+const KEYWORDS = {
+  kcal: ['אנרגיה', 'קלוריות', 'קקל'],
+  fat: ['שומנים', 'השומנים', 'שומן'],
+  carbs: ['פחמימות', 'הפחמימות'],
+  protein: ['חלבונים', 'חלבון'],
+};
 // Sub-rows and other rows that must never be mistaken for the targets.
-const OTHER_ROW = /מתוכ|רווי|רוו|טראנס|טרנס|חומצ|חוחצ|צות|סוכר|כולסט|נתרן|סידן|סיבים|קלציום|ברזל|ויטמין|כפיות/;
+const OTHER_WORDS = ['מתוכם', 'מתוכן', 'רוויות', 'רווי', 'טראנס', 'חומצות', 'כולסטרול', 'נתרן', 'סוכרים', 'סידן', 'סיבים', 'תזונתיים', 'תזונתי', 'סימון', 'ערכים', 'ויטמין', 'ברזל', 'אשלגן', 'כפיות', 'סידן', 'קלציום'];
+
+const FINALS = { 'ם': 'מ', 'ן': 'נ', 'ץ': 'צ', 'ף': 'פ', 'ך': 'כ' };
+const normHeb = (s) => s.replace(/[^א-ת]/g, '').replace(/[םןץףך]/g, (c) => FINALS[c]);
+
+function lev(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++)
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+
+/** Similarity 0..1 of an OCR'd word to a keyword; also checks pieces of run-together words. */
+function similarity(word, key) {
+  const w = normHeb(word);
+  const k = normHeb(key);
+  if (w.length < 3) return 0;
+  let best = 1 - lev(w, k) / Math.max(w.length, k.length);
+  for (let len = k.length - 1; len <= k.length + 1; len++) {
+    if (len < 3 || len >= w.length) continue;
+    for (let i = 0; i + len <= w.length; i++) best = Math.max(best, 1 - lev(w.slice(i, i + len), k) / Math.max(len, k.length));
+  }
+  return best;
+}
+
+/** Which row a line of Hebrew words names: { key, at } (key null = some other row). Exported for testing. */
+export function classifyRow(words) {
+  let target = null;
+  let other = 0;
+  for (const w of words) {
+    for (const o of OTHER_WORDS) other = Math.max(other, similarity(w.text, o));
+    for (const [k, list] of Object.entries(KEYWORDS)) {
+      for (const kw of list) {
+        const s = similarity(w.text, kw);
+        if (!target || s > target.s) target = { key: k, s, at: w };
+      }
+    }
+  }
+  if (!target || target.s < 0.6 || (other >= 0.75 && other >= target.s)) return { key: null, at: words[0] };
+  return { key: target.key, at: target.at };
+}
 
 const median = (arr) => {
   if (!arr.length) return null;
@@ -593,29 +693,20 @@ export function parseLabel(hebLines, engWords, W, H) {
 
   // 2. Row anchors: every Hebrew line with real words; y from the keyword word when possible.
   const anchors = [];
-  for (const line of hebLines) {
+  hebLines.forEach((line, lineIndex) => {
     const words = line.words.filter((w) => (w.text.match(/[א-ת]/g) || []).length >= 3);
-    if (!words.length) continue;
-    const text = words.map((w) => w.text).join(' ');
-    let key = null;
-    let at = words[0];
-    if (!OTHER_ROW.test(text)) {
-      for (const [k, re] of ROWS) {
-        const hit = words.find((w) => re.test(w.text));
-        if (hit) {
-          key = k;
-          at = hit;
-          break;
-        }
-      }
-    }
-    anchors.push({ key, cy: (at.bbox.y0 + at.bbox.y1) / 2, x0: at.bbox.x0 });
-  }
+    if (!words.length) return;
+    const { key, at } = classifyRow(words);
+    anchors.push({ key, lineIndex, cy: (at.bbox.y0 + at.bbox.y1) / 2, x0: at.bbox.x0 });
+  });
   anchors.sort((a, b) => a.cy - b.cy);
   const rowH = median(anchors.slice(1).map((a, i) => a.cy - anchors[i].cy).filter((g) => g > 8)) || H / 12;
 
-  // 3. Per-100 column header ("100" near the top), if present.
-  const header = nums.find((n) => n.v === 100 && n.cy < H * 0.25);
+  // 3. Per-100 column header: a "100" near the top that has numbers lined up below it.
+  //    (On some labels "100" is just part of the title sentence, far from the numbers.)
+  const header = nums.find(
+    (n) => n.v === 100 && n.cy < H * 0.25 && nums.filter((m) => m !== n && m.cy > n.cy && Math.abs(m.cx - n.cx) < W * 0.08).length >= 2,
+  );
 
   // 4. Each number joins its nearest row (numbers sit left of the Hebrew row name).
   const byRow = new Map();
@@ -637,7 +728,19 @@ export function parseLabel(hebLines, engWords, W, H) {
   // 5. First anchor of each kind wins (total fat comes before its "of which" rows).
   const targets = {};
   for (const a of anchors) if (a.key && !targets[a.key]) targets[a.key] = a;
-  const colGuess = header ? header.cx : null;
+  // Without a header, the number column is where most row numbers line up.
+  let colGuess = header ? header.cx : null;
+  if (colGuess == null) {
+    const assigned = [...byRow.values()].flat();
+    let bestGroup = [];
+    for (const n of assigned) {
+      const group = assigned.filter((m) => Math.abs(m.cx - n.cx) < W * 0.06);
+      if (group.length > bestGroup.length) bestGroup = group;
+    }
+    if (bestGroup.length >= 3) colGuess = median(bestGroup.map((m) => m.cx));
+  }
+  // A header can sit off-centre over its column; lined-up numbers give a tight column.
+  const colTol = header ? W * 0.15 : W * 0.08;
   const picked = {};
   for (const [key, a] of Object.entries(targets)) {
     const cands = byRow.get(a) || [];
@@ -646,13 +749,22 @@ export function parseLabel(hebLines, engWords, W, H) {
       colGuess != null
         ? cands.reduce((p, q) => (Math.abs(q.cx - colGuess) < Math.abs(p.cx - colGuess) ? q : p))
         : cands.reduce((p, q) => (q.cx > p.cx ? q : p)); // right-most = first column after the name
-    if (colGuess != null && Math.abs(pick.cx - colGuess) > W * 0.15) continue;
+    if (colGuess != null && Math.abs(pick.cx - colGuess) > colTol) continue;
     picked[key] = pick;
   }
 
   // Column x for the row-by-row second look.
   const colX = median(Object.values(picked).map((p) => p.cx)) ?? colGuess;
-  return { picked, targets, rowH, offset: median(offsets) ?? 0, colX };
+  // Every number in the column, top to bottom (one per row) — offered as tap-to-fill chips.
+  const columnNums =
+    colGuess == null
+      ? []
+      : [...byRow.entries()]
+          .sort((x, y) => x[0].cy - y[0].cy)
+          .map(([, c]) => c.filter((n) => Math.abs(n.cx - colGuess) < colTol).sort((m, n) => Math.abs(m.cx - colGuess) - Math.abs(n.cx - colGuess))[0])
+          .filter(Boolean)
+          .map((n) => n.v);
+  return { picked, targets, anchors, rowH, offset: median(offsets) ?? 0, colX, columnNums };
 }
 
 const round2 = (n) => Math.round(n * 100) / 100;

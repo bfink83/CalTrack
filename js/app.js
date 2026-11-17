@@ -419,6 +419,7 @@ function cropSheet() {
       <svg class="crop-svg" id="cropSvg"><path class="crop-mask" fill-rule="evenodd" /><polygon class="crop-poly" /></svg>
       <span class="crop-h" data-i="0"></span><span class="crop-h" data-i="1"></span>
       <span class="crop-h" data-i="2"></span><span class="crop-h" data-i="3"></span>
+      <div class="loupe" id="loupe" hidden></div>
     </div>
     <button class="btn primary" id="cropOk">Read label</button>
     <div class="btn-row" style="margin-top:10px">
@@ -481,7 +482,27 @@ function cropSheet() {
     e.preventDefault();
     stage.setPointerCapture(e.pointerId);
     drag = { idx, sx: e.clientX, sy: e.clientY, start: pts.map((p) => [...p]) };
+    if (idx >= 0) showLoupe(pts[idx]);
   });
+
+  // Magnifier (like Apple Notes' scanner): shows the area under the dragged corner, zoomed,
+  // above the finger so the finger doesn't hide it.
+  const loupe = $('#loupe', root);
+  const LOUPE = 120;
+  const ZOOM = 3;
+  function showLoupe([x, y]) {
+    const W = imgEl.clientWidth;
+    const H = imgEl.clientHeight;
+    Object.assign(loupe.style, {
+      backgroundImage: `url("${scan.url}")`,
+      backgroundSize: `${W * ZOOM}px ${H * ZOOM}px`,
+      backgroundPosition: `${-(x * ZOOM - LOUPE / 2)}px ${-(y * ZOOM - LOUPE / 2)}px`,
+      left: `${Math.min(W - LOUPE, Math.max(0, x - LOUPE / 2))}px`,
+      top: `${y > LOUPE + 40 ? y - LOUPE - 40 : y + 40}px`, // above the finger; below if no room
+    });
+    loupe.hidden = false;
+  }
+
   stage.addEventListener('pointermove', (e) => {
     if (!drag) return;
     const W = imgEl.clientWidth;
@@ -491,6 +512,7 @@ function cropSheet() {
     if (drag.idx >= 0) {
       const [x, y] = drag.start[drag.idx];
       pts[drag.idx] = [Math.min(W, Math.max(0, x + dx)), Math.min(H, Math.max(0, y + dy))];
+      showLoupe(pts[drag.idx]);
     } else {
       const xs = drag.start.map((p) => p[0]);
       const ys = drag.start.map((p) => p[1]);
@@ -503,6 +525,7 @@ function cropSheet() {
   const stop = () => {
     if (!drag) return;
     drag = null;
+    loupe.hidden = true;
     pts = orderCorners(pts); // untangle if dots were dragged past each other
     draw();
   };
@@ -639,6 +662,10 @@ function reviewSheet({ prefill, photo, editingId, fromScan = false }) {
       <label class="field"><span>Carbs g</span><input type="number" inputmode="decimal" id="rC" value="${p.carbs}" /></label>
       <label class="field"><span>Fat g</span><input type="number" inputmode="decimal" id="rF" value="${p.fat}" /></label>
     </div>
+    ${prefill.labelNumbers?.length ? `<div class="numpick" id="rNums">
+      <span>Numbers on the label, top to bottom. Tap a box above, then its number:</span>
+      <div class="chips">${prefill.labelNumbers.map((n) => `<button class="chip" type="button" data-v="${n}">${n}</button>`).join('')}</div>
+    </div>` : ''}
     <p class="warn" id="rWarn" hidden></p>
     ${editing ? '' : `
     <label class="check"><input type="checkbox" id="rSave" checked /> Save to My Foods</label>
@@ -677,6 +704,22 @@ function reviewSheet({ prefill, photo, editingId, fromScan = false }) {
     }
   };
   $$('input, select', root).forEach((el) => el.addEventListener('input', update));
+
+  // Tap-to-fill: the selected macro box (default: first empty one) takes the tapped number.
+  const macroBoxes = ['#rKcal', '#rP', '#rC', '#rF'].map((s) => $(s, root));
+  let target = macroBoxes.find((b) => b.value === '') || null;
+  const mark = () => macroBoxes.forEach((b) => b.classList.toggle('picking', b === target && $('#rNums', root) != null));
+  macroBoxes.forEach((b) => b.addEventListener('focus', () => ((target = b), mark())));
+  $$('#rNums .chip', root).forEach((chip) =>
+    chip.addEventListener('click', () => {
+      if (!target) target = macroBoxes.find((b) => b.value === '') || macroBoxes[0];
+      target.value = chip.dataset.v;
+      target.dispatchEvent(new Event('input'));
+      target = macroBoxes.find((b) => b.value === '') || null; // move on to the next empty box
+      mark();
+    }),
+  );
+  mark();
   update();
 
   const saveFood = (v) => {
