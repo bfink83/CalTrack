@@ -30,7 +30,9 @@ A mobile-first web app (installable to the home screen) that logs calories and m
   `{name, basis:"100g"|"100ml", kcal, protein, carbs, fat, sugar?, fiber?, sodium?, confidence}`.
   Prompt explains the Israeli label layout (per-100 g column vs. per-serving column, Hebrew terms).
   Server-side refusal fallback enabled (`fallbacks: "default"`).
-- **Crop step first**: the user drags a box around just the table (the whole carton photo reads badly).
+- **Crop step first**: the user drags four dots onto the table's corners (Hebrew names + numbers, not the Arabic). Any four-sided shape works; the app flattens it into a straight-on rectangle, correcting angled photos.
+- **Single-value decimal check**: even with blanks, a macro that alone would exceed the calories (e.g. protein 33 at 60 kcal) is corrected (3.3) or left blank.
+- **"Show what the reader saw"** on result screens displays the cleaned image, for diagnosing failed reads.
 - **Offline (free): Tesseract.js**, fully on-device after a one-time ~15 MB download.
   1. Cleanup: straighten (skew estimated from the row profile), local black/white threshold (handles
      glare and shadow), erase table grid lines.

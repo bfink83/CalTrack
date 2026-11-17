@@ -40,6 +40,100 @@ export function cropToCanvas(img, rect, maxSide = 2400) {
   return c;
 }
 
+/** Homography (3×3, h33 = 1) mapping 4 `from` points onto 4 `to` points. */
+function homography(from, to) {
+  const A = [];
+  const b = [];
+  for (let i = 0; i < 4; i++) {
+    const [x, y] = from[i];
+    const [u, v] = to[i];
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]);
+    b.push(u);
+    A.push([0, 0, 0, x, y, 1, -v * x, -v * y]);
+    b.push(v);
+  }
+  for (let c = 0; c < 8; c++) {
+    let p = c;
+    for (let r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    [A[c], A[p]] = [A[p], A[c]];
+    [b[c], b[p]] = [b[p], b[c]];
+    for (let r = 0; r < 8; r++) {
+      if (r === c) continue;
+      const f = A[r][c] / A[c][c];
+      for (let k = c; k < 8; k++) A[r][k] -= f * A[c][k];
+      b[r] -= f * b[c];
+    }
+  }
+  return [...b.map((v, i) => v / A[i][i]), 1];
+}
+
+/**
+ * Cut out a four-cornered area (e.g. a label photographed at an angle) and flatten it
+ * into a straight-on rectangle. `quad` = [TL, TR, BR, BL] as [x, y] in natural pixels;
+ * null = whole image.
+ */
+export function warpQuad(img, quad, maxSide = 2400) {
+  if (!quad) return cropToCanvas(img, null, maxSide);
+  const NW = img.naturalWidth || img.width;
+  const NH = img.naturalHeight || img.height;
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  let W = Math.max(dist(quad[0], quad[1]), dist(quad[3], quad[2]));
+  let H = Math.max(dist(quad[0], quad[3]), dist(quad[1], quad[2]));
+  const k = Math.min(1, maxSide / Math.max(W, H));
+  W = Math.max(1, Math.round(W * k));
+  H = Math.max(1, Math.round(H * k));
+
+  // Only decode the quad's bounding box, at about the output resolution (saves phone memory).
+  const xs = quad.map((p) => p[0]);
+  const ys = quad.map((p) => p[1]);
+  const bx = Math.max(0, Math.floor(Math.min(...xs)));
+  const by = Math.max(0, Math.floor(Math.min(...ys)));
+  const bw = Math.max(1, Math.min(NW, Math.ceil(Math.max(...xs))) - bx);
+  const bh = Math.max(1, Math.min(NH, Math.ceil(Math.max(...ys))) - by);
+  const s = Math.min(1, (maxSide * 1.25) / Math.max(bw, bh));
+  const sw = Math.max(2, Math.round(bw * s));
+  const sh = Math.max(2, Math.round(bh * s));
+  const sc = document.createElement('canvas');
+  sc.width = sw;
+  sc.height = sh;
+  const sg = sc.getContext('2d');
+  sg.imageSmoothingQuality = 'high';
+  sg.drawImage(img, bx, by, bw, bh, 0, 0, sw, sh);
+  const src = sg.getImageData(0, 0, sw, sh).data;
+
+  const h = homography([[0, 0], [W, 0], [W, H], [0, H]], quad.map(([x, y]) => [(x - bx) * s, (y - by) * s]));
+  const out = document.createElement('canvas');
+  out.width = W;
+  out.height = H;
+  const og = out.getContext('2d');
+  const id = og.createImageData(W, H);
+  const o = id.data;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const den = h[6] * x + h[7] * y + 1;
+      const u = (h[0] * x + h[1] * y + h[2]) / den;
+      const v = (h[3] * x + h[4] * y + h[5]) / den;
+      const i = (y * W + x) * 4;
+      o[i + 3] = 255;
+      const x0 = Math.floor(u);
+      const y0 = Math.floor(v);
+      if (x0 < 0 || y0 < 0 || x0 >= sw - 1 || y0 >= sh - 1) {
+        o[i] = o[i + 1] = o[i + 2] = 255;
+        continue;
+      }
+      const fx = u - x0;
+      const fy = v - y0;
+      const p00 = (y0 * sw + x0) * 4;
+      const p01 = p00 + sw * 4;
+      for (let c = 0; c < 3; c++) {
+        o[i + c] = (src[p00 + c] * (1 - fx) + src[p00 + 4 + c] * fx) * (1 - fy) + (src[p01 + c] * (1 - fx) + src[p01 + 4 + c] * fx) * fy;
+      }
+    }
+  }
+  og.putImageData(id, 0, 0);
+  return out;
+}
+
 /** JPEG base64 (≤1568 px long side) for the Claude API. */
 export function canvasToBase64(canvas) {
   const k = Math.min(1, 1568 / Math.max(canvas.width, canvas.height));
@@ -382,6 +476,7 @@ async function readOnce(canvas, attempt, onStatus) {
         : "Calories don't match the macros, so something may be misread. Check each number, or tap Retry.",
     energyOk,
     engine: 'Offline reader',
+    cleaned: clean, // canvas: what the reader actually looked at (shown on request)
   };
 }
 
@@ -413,6 +508,18 @@ export function resolveValues(readings) {
   for (const [k, list] of Object.entries(readings)) if (list?.length) values[k] = primary(list).v;
   // Impossible per 100 g → misread; when the calorie check can't fix it, leave it blank.
   const unresolved = () => {
+    // Even without all four values: one macro can't supply more calories than the total.
+    // E.g. 60 kcal with protein "33" (=132 kcal) must be 3.3. Only for readings without a dot.
+    const per = { protein: 4, carbs: 4, fat: 9 };
+    if (values.kcal > 0) {
+      for (const k of Object.keys(per)) {
+        if (values[k] == null || primary(readings[k]).dot) continue;
+        let v = values[k];
+        for (let n = 0; n < 2 && v * per[k] > values.kcal * 1.1 && v >= 10; n++) v /= 10;
+        values[k] = v * per[k] > values.kcal * 1.1 ? undefined : round2(v);
+        if (values[k] === undefined) delete values[k];
+      }
+    }
     for (const k of Object.keys(values)) if (values[k] > (k === 'kcal' ? 900 : 100)) delete values[k];
     return { values, energyOk: false };
   };

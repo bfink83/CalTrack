@@ -1,6 +1,6 @@
 import { BUILTIN_FOODS, groundBeefPer100, scale, round1, BEEF_MIN_FAT, BEEF_MAX_FAT } from './foods.js';
 import * as store from './store.js';
-import { loadImage, cropToCanvas, canvasToBase64, scanWithClaude, scanOffline, energyCheck } from './scan.js';
+import { loadImage, cropToCanvas, warpQuad, canvasToBase64, scanWithClaude, scanOffline, energyCheck } from './scan.js';
 
 // ---------- state -----------------------------------------------------------
 let settings = store.getSettings();
@@ -379,7 +379,7 @@ function effectiveScanMode() {
   return settings.apiKey ? 'claude' : 'offline';
 }
 
-let scan = null; // { img, url, rect, canvas, thumb, mode, attempt, token }
+let scan = null; // { img, url, quad, canvas, thumb, mode, attempt }
 let scanToken = 0;
 
 function endScan() {
@@ -409,17 +409,16 @@ $('#scanInput').addEventListener('change', async (ev) => {
   }
 });
 
-/** Drag a box around the nutrition table. */
+/** Drag four dots onto the table's corners (any shape — angled photos get flattened). */
 function cropSheet() {
   const root = openSheet(`
-    <h3>Frame the nutrition table</h3>
-    <p class="sub">Drag the box or its corners so it covers just the table (row names and numbers).</p>
+    <h3>Mark the nutrition table</h3>
+    <p class="sub">Drag each dot onto a corner of the table. Include the Hebrew row names and the numbers, and leave out the Arabic part.</p>
     <div class="crop-stage" id="cropStage">
       <img src="${scan.url}" alt="Label photo" draggable="false" />
-      <div class="crop-box" id="cropBox">
-        <span class="crop-h nw" data-h="nw"></span><span class="crop-h ne" data-h="ne"></span>
-        <span class="crop-h sw" data-h="sw"></span><span class="crop-h se" data-h="se"></span>
-      </div>
+      <svg class="crop-svg" id="cropSvg"><path class="crop-mask" fill-rule="evenodd" /><polygon class="crop-poly" /></svg>
+      <span class="crop-h" data-i="0"></span><span class="crop-h" data-i="1"></span>
+      <span class="crop-h" data-i="2"></span><span class="crop-h" data-i="3"></span>
     </div>
     <button class="btn primary" id="cropOk">Read label</button>
     <div class="btn-row" style="margin-top:10px">
@@ -427,80 +426,116 @@ function cropSheet() {
       <button class="btn ghost" id="cropCancel">Cancel</button>
     </div>`);
   const stage = $('#cropStage', root);
-  const boxEl = $('#cropBox', root);
   const imgEl = $('img', stage);
-  let b = null; // box in displayed px
+  const svg = $('#cropSvg', root);
+  const handles = $$('.crop-h', stage);
+  let pts = null; // [TL, TR, BR, BL] in displayed px
 
-  const draw = () => Object.assign(boxEl.style, { left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px' });
+  const draw = () => {
+    const W = imgEl.clientWidth;
+    const H = imgEl.clientHeight;
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    $('.crop-mask', svg).setAttribute('d', `M0,0H${W}V${H}H0Z M${pts.map((p) => p.join(',')).join(' L')}Z`);
+    $('.crop-poly', svg).setAttribute('points', pts.map((p) => p.join(',')).join(' '));
+    handles.forEach((h, i) => Object.assign(h.style, { left: pts[i][0] + 'px', top: pts[i][1] + 'px' }));
+  };
   const init = () => {
     const W = imgEl.clientWidth;
     const H = imgEl.clientHeight;
-    if (scan.rect) {
+    if (scan.quad) {
       const k = W / scan.img.naturalWidth;
-      b = { x: scan.rect.x * k, y: scan.rect.y * k, w: scan.rect.w * k, h: scan.rect.h * k };
+      pts = scan.quad.map(([x, y]) => [x * k, y * k]);
     } else {
-      b = { x: W * 0.1, y: H * 0.15, w: W * 0.8, h: H * 0.6 };
+      pts = [[W * 0.15, H * 0.2], [W * 0.85, H * 0.2], [W * 0.85, H * 0.75], [W * 0.15, H * 0.75]];
     }
     draw();
   };
   if (imgEl.complete && imgEl.clientWidth) init();
   else imgEl.addEventListener('load', init, { once: true });
 
+  const inside = (x, y) => {
+    let c = false;
+    for (let i = 0, j = 3; i < 4; j = i++) {
+      const [xi, yi] = pts[i];
+      const [xj, yj] = pts[j];
+      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+    }
+    return c;
+  };
   let drag = null;
   stage.addEventListener('pointerdown', (e) => {
-    if (!b) return;
-    const handle = e.target.dataset?.h;
-    if (!handle && e.target !== boxEl) return;
+    if (!pts) return;
+    const r = stage.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    let idx = e.target.dataset?.i != null ? Number(e.target.dataset.i) : -1;
+    if (idx < 0) {
+      // A touch near a dot grabs it (fingers are imprecise); inside the shape moves the whole shape.
+      let best = 0;
+      pts.forEach((p, i) => {
+        if (Math.hypot(p[0] - x, p[1] - y) < Math.hypot(pts[best][0] - x, pts[best][1] - y)) best = i;
+      });
+      if (Math.hypot(pts[best][0] - x, pts[best][1] - y) < 36) idx = best;
+      else if (!inside(x, y)) return;
+    }
     e.preventDefault();
     stage.setPointerCapture(e.pointerId);
-    drag = { handle, sx: e.clientX, sy: e.clientY, start: { ...b } };
+    drag = { idx, sx: e.clientX, sy: e.clientY, start: pts.map((p) => [...p]) };
   });
   stage.addEventListener('pointermove', (e) => {
     if (!drag) return;
     const W = imgEl.clientWidth;
     const H = imgEl.clientHeight;
-    const dx = e.clientX - drag.sx;
-    const dy = e.clientY - drag.sy;
-    const s = drag.start;
-    const MIN = 40;
-    let { x, y, w, h } = s;
-    if (!drag.handle) {
-      x = Math.min(Math.max(0, s.x + dx), W - s.w);
-      y = Math.min(Math.max(0, s.y + dy), H - s.h);
+    let dx = e.clientX - drag.sx;
+    let dy = e.clientY - drag.sy;
+    if (drag.idx >= 0) {
+      const [x, y] = drag.start[drag.idx];
+      pts[drag.idx] = [Math.min(W, Math.max(0, x + dx)), Math.min(H, Math.max(0, y + dy))];
     } else {
-      if (drag.handle.includes('w')) {
-        x = Math.min(Math.max(0, s.x + dx), s.x + s.w - MIN);
-        w = s.x + s.w - x;
-      }
-      if (drag.handle.includes('e')) w = Math.min(Math.max(MIN, s.w + dx), W - s.x);
-      if (drag.handle.includes('n')) {
-        y = Math.min(Math.max(0, s.y + dy), s.y + s.h - MIN);
-        h = s.y + s.h - y;
-      }
-      if (drag.handle.includes('s')) h = Math.min(Math.max(MIN, s.h + dy), H - s.y);
+      const xs = drag.start.map((p) => p[0]);
+      const ys = drag.start.map((p) => p[1]);
+      dx = Math.min(Math.max(dx, -Math.min(...xs)), W - Math.max(...xs));
+      dy = Math.min(Math.max(dy, -Math.min(...ys)), H - Math.max(...ys));
+      pts = drag.start.map(([x, y]) => [x + dx, y + dy]);
     }
-    b = { x, y, w, h };
     draw();
   });
-  const stop = () => (drag = null);
+  const stop = () => {
+    if (!drag) return;
+    drag = null;
+    pts = orderCorners(pts); // untangle if dots were dragged past each other
+    draw();
+  };
   stage.addEventListener('pointerup', stop);
   stage.addEventListener('pointercancel', stop);
 
   $('#cropOk', root).addEventListener('click', () => {
-    if (!b) return;
+    if (!pts) return;
     const k = scan.img.naturalWidth / imgEl.clientWidth;
-    scan.rect = { x: b.x * k, y: b.y * k, w: b.w * k, h: b.h * k };
+    scan.quad = orderCorners(pts).map(([x, y]) => [x * k, y * k]);
     startScan();
   });
   $('#cropAll', root).addEventListener('click', () => {
-    scan.rect = null;
+    scan.quad = null;
     startScan();
   });
   $('#cropCancel', root).addEventListener('click', endScan);
 }
 
+/** Corners in TL, TR, BR, BL order, even if the user dragged them past each other. */
+function orderCorners(p) {
+  const cx = p.reduce((s, q) => s + q[0], 0) / 4;
+  const cy = p.reduce((s, q) => s + q[1], 0) / 4;
+  const sorted = [...p].sort((a, b) => Math.atan2(a[1] - cy, a[0] - cx) - Math.atan2(b[1] - cy, b[0] - cx));
+  let start = 0;
+  sorted.forEach((q, i) => {
+    if (q[0] + q[1] < sorted[start][0] + sorted[start][1]) start = i;
+  });
+  return [...sorted.slice(start), ...sorted.slice(0, start)];
+}
+
 function startScan() {
-  scan.canvas = cropToCanvas(scan.img, scan.rect);
+  scan.canvas = warpQuad(scan.img, scan.quad);
   const t = cropToCanvas(scan.canvas, null, 900);
   scan.thumb = t.toDataURL('image/jpeg', 0.75);
   scan.attempt = 0;
@@ -527,7 +562,10 @@ async function runScan() {
     } else {
       result = await scanOffline(scan.canvas, { attempt: scan.attempt, onStatus: status });
       scan.attempt = result.nextAttempt;
-      if (!result.found) throw new Error("Couldn't read any numbers from this photo.");
+      if (!result.found) {
+        if (token === scanToken) failSheet("Couldn't read any numbers from this photo.", result.cleaned);
+        return;
+      }
     }
     if (token !== scanToken) return; // cancelled
     reviewSheet({ prefill: result, photo: scan.thumb, fromScan: true });
@@ -537,13 +575,28 @@ async function runScan() {
   }
 }
 
-function failSheet(message) {
+/** "Show what the reader saw": the cleaned-up image the offline reader worked from. */
+function seenToggle(root, canvas) {
+  const slot = $('#seenSlot', root);
+  if (!slot || !canvas) return;
+  slot.innerHTML = `<button class="linkbtn" type="button">Show what the reader saw</button><img class="seen-img" alt="Cleaned image used by the reader" hidden />`;
+  const btn = $('button', slot);
+  const img = $('img', slot);
+  btn.addEventListener('click', () => {
+    if (!img.src) img.src = canvas.toDataURL('image/png');
+    img.hidden = !img.hidden;
+    btn.textContent = img.hidden ? 'Show what the reader saw' : 'Hide what the reader saw';
+  });
+}
+
+function failSheet(message, cleaned) {
   const other = scan.mode === 'claude' ? 'offline' : settings.apiKey ? 'claude' : null;
   const r = openSheet(`
     <img class="sheet-photo" src="${scan.thumb}" alt="Cropped label" />
     <h3>Couldn't read the label</h3>
     <p class="warn">${esc(message)}</p>
-    <p class="hint">Tips: fill the box with just the table, hold the phone flat-on to the carton, and avoid glare.</p>
+    <div id="seenSlot"></div>
+    <p class="hint">Tips: put the dots on the table's corners (Hebrew names + numbers, not the Arabic), hold the phone square to the label, and avoid glare.</p>
     <div class="btn-row">
       <button class="btn primary" id="failRetry" style="width:auto">Retry</button>
       <button class="btn ghost" id="failRecrop">Re-crop</button>
@@ -553,6 +606,7 @@ function failSheet(message) {
       <button class="btn ghost" id="failManual">Type values in</button>
       <button class="btn ghost" id="failCancel">Cancel</button>
     </div>`);
+  seenToggle(r, cleaned);
   $('#failRetry', r).addEventListener('click', runScan);
   $('#failRecrop', r).addEventListener('click', cropSheet);
   $('#failOther', r)?.addEventListener('click', () => {
@@ -575,6 +629,7 @@ function reviewSheet({ prefill, photo, editingId, fromScan = false }) {
     <h3>${editing ? 'Edit food' : 'Check the label values'}</h3>
     ${prefill.engine ? `<p class="sub">Read by ${esc(prefill.engine)}. Fix anything that's off.</p>` : ''}
     ${prefill.notes ? `<p class="${prefill.energyOk ? 'okmsg' : 'warn'}">${esc(prefill.notes)}</p>` : ''}
+    <div id="seenSlot"></div>
     <label class="field"><span>Product name</span><input id="rName" value="${esc(prefill.name)}" placeholder="e.g. Tnuva cottage 5%" /></label>
     <label class="field"><span>Values are per</span>
       <select id="rBasis"><option value="100g">100 g</option><option value="100ml">100 ml</option></select></label>
@@ -652,6 +707,7 @@ function reviewSheet({ prefill, photo, editingId, fromScan = false }) {
     renderAdd();
   });
   if (fromScan) {
+    seenToggle(root, prefill.cleaned);
     $('#rRetry', root).addEventListener('click', runScan);
     $('#rRecrop', root).addEventListener('click', cropSheet);
     $('#rCancel', root).addEventListener('click', endScan);
