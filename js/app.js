@@ -1,12 +1,25 @@
-import { BUILTIN_FOODS, groundBeefPer100, scale, round1, BEEF_MIN_FAT, BEEF_MAX_FAT } from './foods.js';
+import { groundBeefPer100, scaleBy, round1, BEEF_MIN_FAT, BEEF_MAX_FAT } from './foods.js';
 import * as store from './store.js';
 import { loadImage, cropToCanvas, warpQuad, canvasToBase64, scanWithClaude, scanOffline, energyCheck } from './scan.js';
+import { loadUsda, searchUsda, searchLocal, historyFoods, fromEntry, myFoods, builtinFoods } from './search.js';
+import { applyLearning, recordCorrection, learnStats, resetLearning } from './learn.js';
 
 // ---------- state -----------------------------------------------------------
 let settings = store.getSettings();
 let viewDate = store.todayKey();
 let followToday = true;
 let beefState = 'raw';
+
+const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
+function mealForTime(t = Date.now()) {
+  const h = new Date(t).getHours();
+  if (h >= 4 && h < 11) return 'Breakfast';
+  if (h >= 11 && h < 16) return 'Lunch';
+  if (h >= 18 && h < 23) return 'Dinner';
+  return 'Snacks';
+}
+let currentMeal = mealForTime();
+const mealOf = (e) => (MEALS.includes(e.meal) ? e.meal : mealForTime(e.time || Date.now()));
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -24,6 +37,7 @@ function showView(name) {
   $('.topbar').style.visibility = name === 'settings' ? 'hidden' : 'visible';
   window.scrollTo(0, 0);
   if (name === 'add') renderAdd();
+  if (name === 'settings') renderSettings();
 }
 $$('.tab').forEach((t) => t.addEventListener('click', () => showView(t.dataset.view)));
 
@@ -57,6 +71,10 @@ function dateText(key) {
   const [yy, mm, dd] = key.split('-').map(Number);
   return new Date(yy, mm - 1, dd).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 }
+function dayBefore(key) {
+  const [y, m, d] = key.split('-').map(Number);
+  return store.todayKey(new Date(y, m - 1, d - 1));
+}
 
 // ---------- today view ------------------------------------------------------
 const RING_C = 2 * Math.PI * 52;
@@ -66,6 +84,26 @@ function totals(entries) {
     (t, e) => ({ kcal: t.kcal + e.kcal, protein: t.protein + e.protein, carbs: t.carbs + e.carbs, fat: t.fat + e.fat }),
     { kcal: 0, protein: 0, carbs: 0, fat: 0 },
   );
+}
+
+/** "150 g", "2 × medium (364 g)", "1 serving". */
+function amountText(e) {
+  if (!e.grams) return '';
+  if (e.unit === 'unit') return `${fmt(e.grams)} ${e.unitName || 'serving'}`;
+  if (e.portion && e.qty) return `${fmt(e.qty)} × ${portionName(e.portion.label).replace(/\s*\(.*?\)/g, '')} (${fmt(e.grams)} ${e.unit || 'g'})`;
+  return `${fmt(e.grams)} ${e.unit || 'g'}`;
+}
+const portionName = (label) => String(label).replace(/^1 /, '');
+
+function entryLi(e) {
+  const amt = amountText(e);
+  return `<li data-id="${e.id}">
+    <div class="li-main">
+      <div class="li-name">${esc(e.name)}</div>
+      <div class="li-sub">${amt ? esc(amt) + ' · ' : ''}<span class="dot p"></span>${fmt(e.protein)}P<span class="dot c"></span>${fmt(e.carbs)}C<span class="dot f"></span>${fmt(e.fat)}F</div>
+    </div>
+    <div class="li-kcal">${Math.round(e.kcal)} <small>kcal</small></div>
+  </li>`;
 }
 
 function renderToday() {
@@ -92,29 +130,44 @@ function renderToday() {
     $('.bar-fill', el).style.width = Math.min(100, tg[m] ? (t[m] / tg[m]) * 100 : 0) + '%';
   }
 
-  const list = $('#entryList');
-  list.innerHTML = entries
-    .map(
-      (e) => `<li data-id="${e.id}">
-        <div class="li-main">
-          <div class="li-name">${esc(e.name)}</div>
-          <div class="li-sub">${e.grams ? `${fmt(e.grams)} ${e.unit || 'g'} · ` : ''}<span class="dot p"></span>${fmt(e.protein)}P<span class="dot c"></span>${fmt(e.carbs)}C<span class="dot f"></span>${fmt(e.fat)}F</div>
+  const isToday = viewDate === store.todayKey();
+  $('#meals').innerHTML = MEALS.map((meal) => {
+    const list = entries.filter((e) => mealOf(e) === meal);
+    const mt = totals(list);
+    return `<section class="meal" data-meal="${meal}">
+      <div class="meal-head">
+        <h2 class="section-title">${meal}${list.length ? ` <small>${Math.round(mt.kcal)} kcal · ${fmt(mt.protein)}P ${fmt(mt.carbs)}C ${fmt(mt.fat)}F</small>` : ''}</h2>
+        <div class="meal-actions">
+          ${list.length && !isToday ? `<button class="mini" data-act="copyToday">Copy to today</button>` : ''}
+          <button class="mini" data-act="add" aria-label="Add to ${meal}">+ Add</button>
         </div>
-        <div class="li-kcal">${Math.round(e.kcal)} <small>kcal</small></div>
-      </li>`,
-    )
-    .join('');
+      </div>
+      ${list.length ? `<ul class="list">${list.map(entryLi).join('')}</ul>` : ''}
+    </section>`;
+  }).join('');
   $('#emptyLog').hidden = entries.length > 0;
-  $$('li', list).forEach((li) => li.addEventListener('click', () => editEntrySheet(li.dataset.id)));
+  $$('#meals li').forEach((li) => li.addEventListener('click', () => editEntrySheet(li.dataset.id)));
+  $$('#meals .meal').forEach((sec) => {
+    const meal = sec.dataset.meal;
+    $('[data-act="add"]', sec).addEventListener('click', () => {
+      currentMeal = meal;
+      showView('add');
+    });
+    $('[data-act="copyToday"]', sec)?.addEventListener('click', () => {
+      const list = store.getLog(viewDate).filter((e) => mealOf(e) === meal);
+      copyEntries(list, store.todayKey(), meal);
+    });
+  });
 }
 
 // ---------- logging ---------------------------------------------------------
-function addEntry(entry) {
-  const entries = store.getLog(viewDate);
-  entries.push({ id: store.uid(), time: Date.now(), ...entry });
-  store.saveLog(viewDate, entries);
+function addEntry(entry, { date = viewDate, quiet = false } = {}) {
+  const entries = store.getLog(date);
+  const meal = entry.meal || currentMeal;
+  entries.push({ ...entry, id: store.uid(), time: Date.now(), meal });
+  store.saveLog(date, entries);
   renderToday();
-  toast(`Logged ${entry.name} · ${Math.round(entry.kcal)} kcal`);
+  if (!quiet) toast(`Logged ${entry.name} · ${Math.round(entry.kcal)} kcal → ${meal}`);
 }
 
 function updateEntry(id, patch) {
@@ -129,48 +182,133 @@ function deleteEntry(id) {
   toast('Entry removed');
 }
 
-function entryFrom(name, per100, grams, unit = 'g') {
-  return { name, per100, grams: num(grams), unit, ...scale(per100, grams) };
+/** Copies are independent entries: change their amounts without touching the original day. */
+function copyEntries(list, toDate, meal) {
+  if (!list.length) return;
+  const entries = store.getLog(toDate);
+  for (const e of list) entries.push({ ...e, id: store.uid(), time: Date.now(), meal: meal || mealOf(e) });
+  store.saveLog(toDate, entries);
+  renderToday();
+  const where = toDate === viewDate ? '' : ` to ${dateText(toDate).toLowerCase()}`;
+  toast(list.length === 1 ? `Copied ${list[0].name}${where}` : `Copied ${list.length} items${where}`);
+}
+
+/**
+ * Build a log entry. amount = { grams, portion?, qty? }: grams is the base amount
+ * (g, ml, or number of units for per-unit foods).
+ */
+function makeEntry(food, amount) {
+  const unit = food.basis === 'unit' ? 'unit' : food.basis === '100ml' ? 'ml' : 'g';
+  return {
+    name: food.name,
+    per100: food.per100,
+    basis: food.basis || '100g',
+    unit,
+    grams: num(amount.grams),
+    portion: amount.portion || null,
+    qty: amount.qty || null,
+    portions: food.portions || null,
+    unitName: food.unitName || null,
+    ...scaleBy(food.per100, amount.grams, unit),
+  };
 }
 
 // ---------- add view --------------------------------------------------------
+let addQuery = '';
+
+function foodSubline(f) {
+  const p = f.per100;
+  const per = f.basis === 'unit' ? `per ${f.unitName || 'serving'}` : `per 100 ${f.basis === '100ml' ? 'ml' : 'g'}`;
+  const last = f.lastAmount && f.lastDate ? ` · last: ${amountText({ ...f.lastAmount, unit: f.basis === 'unit' ? 'unit' : f.basis === '100ml' ? 'ml' : 'g', unitName: f.unitName })}` : '';
+  return `${per} · ${Math.round(p.kcal)} kcal · ${fmt(p.protein)}P ${fmt(p.carbs)}C ${fmt(p.fat)}F${last}`;
+}
+
+/** Render a tappable food list; tapping opens the amount sheet. */
+function fillFoodList(ul, foods) {
+  ul.innerHTML = foods
+    .map((f, i) => `<li data-i="${i}"><div class="li-main"><div class="li-name">${esc(f.name)}</div>
+      <div class="li-sub">${esc(foodSubline(f))}</div></div></li>`)
+    .join('');
+  $$('li', ul).forEach((li) => li.addEventListener('click', () => openFood(foods[Number(li.dataset.i)])));
+}
+
+function openFood(f) {
+  if (f.kind === 'mine') return myFoodSheet(f.id);
+  foodSheet(f);
+}
+
 function renderAdd() {
   const addingTo = $('#addingTo');
   addingTo.hidden = viewDate === store.todayKey();
   addingTo.textContent = `Adding to ${dateText(viewDate)}`;
+  $$('#mealSeg .seg-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.meal === currentMeal);
+    b.setAttribute('aria-checked', b.dataset.meal === currentMeal);
+  });
 
   const mode = effectiveScanMode();
   $('#scanModeHint').textContent =
     mode === 'claude' ? 'Photo of the ערכים תזונתיים table · read by Claude' : 'Photo of the ערכים תזונתיים table · offline OCR';
 
-  $('#builtinList').innerHTML = BUILTIN_FOODS.map(
-    (f) => `<li data-id="${f.id}"><div class="li-main"><div class="li-name">${esc(f.name)}</div>
-      <div class="li-sub">per 100 g · ${f.per100.kcal} kcal · ${fmt(f.per100.protein)}P ${fmt(f.per100.carbs)}C ${fmt(f.per100.fat)}F</div></div></li>`,
-  ).join('');
-  $$('#builtinList li').forEach((li) =>
-    li.addEventListener('click', () => {
-      const f = BUILTIN_FOODS.find((x) => x.id === li.dataset.id);
-      amountSheet({
-        name: f.name,
-        per100: f.per100,
-        sub: f.source,
-        chips: f.id === 'egg-whole' ? [[50, '1 egg'], [100, '2 eggs'], [150, '3 eggs'], [200, '4 eggs']] : undefined,
-      });
-    }),
-  );
+  $('#foodSearch').value = addQuery;
+  renderSearch();
 
-  const foods = store.getFoods();
-  $('#myFoodList').innerHTML = foods
-    .map((f) => {
-      const u = f.basis === '100ml' ? 'ml' : 'g';
-      return `<li data-id="${f.id}"><div class="li-main"><div class="li-name">${esc(f.name)}</div>
-        <div class="li-sub">per 100 ${u} · ${Math.round(f.per100.kcal)} kcal · ${fmt(f.per100.protein)}P ${fmt(f.per100.carbs)}C ${fmt(f.per100.fat)}F</div></div></li>`;
-    })
-    .join('');
-  $('#emptyFoods').hidden = foods.length > 0;
-  $$('#myFoodList li').forEach((li) => li.addEventListener('click', () => myFoodSheet(li.dataset.id)));
-
+  fillFoodList($('#recentList'), historyFoods(8));
+  $('#recentTitle').hidden = !$('#recentList').children.length;
+  const mine = myFoods();
+  fillFoodList($('#myFoodList'), mine);
+  $('#emptyFoods').hidden = mine.length > 0;
+  fillFoodList($('#builtinList'), builtinFoods());
   renderBeef();
+}
+
+$$('#mealSeg .seg-btn').forEach((b) =>
+  b.addEventListener('click', () => {
+    currentMeal = b.dataset.meal;
+    renderAdd();
+  }),
+);
+
+let searchTimer;
+$('#foodSearch').addEventListener('input', (e) => {
+  addQuery = e.target.value;
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(renderSearch, 120);
+});
+$('#foodSearch').addEventListener('focus', () => loadUsda().catch(() => {}));
+$('#searchClear').addEventListener('click', () => {
+  addQuery = '';
+  $('#foodSearch').value = '';
+  renderSearch();
+});
+
+function renderSearch() {
+  const q = addQuery.trim();
+  $('#addBrowse').hidden = Boolean(q);
+  $('#addResults').hidden = !q;
+  $('#searchClear').hidden = !q;
+  if (!q) return;
+  const local = searchLocal(q, 20);
+  fillFoodList($('#localResults'), local);
+  $('#localTitle').hidden = !local.length;
+  const usdaUl = $('#usdaResults');
+  const status = $('#usdaStatus');
+  const show = () => {
+    const hits = searchUsda(q, 40);
+    fillFoodList(usdaUl, hits);
+    status.textContent = hits.length ? '' : local.length ? '' : `No matches for “${q}”. Try fewer or simpler words (e.g. “cottage cheese”, “rice cooked”).`;
+    status.hidden = !status.textContent;
+  };
+  loadUsda()
+    .then(() => addQuery.trim() === q && show())
+    .catch((err) => {
+      status.textContent = err.message;
+      status.hidden = false;
+    });
+  if (!$('#usdaResults').children.length) {
+    status.textContent = 'Loading USDA foods…';
+    status.hidden = false;
+  }
 }
 
 // ground beef card
@@ -188,7 +326,7 @@ function renderBeef() {
   const per100 = groundBeefPer100(fat, beefState === 'cooked');
   $('#beefPer100').textContent = `${100 - fat}/${fat} ${beefState} · per 100 g: ${per100.kcal} kcal · ${per100.protein} g protein · ${per100.fat} g fat`;
   const g = num(beefGrams.value);
-  $('#beefPreview').innerHTML = previewHtml(scale(per100, g));
+  $('#beefPreview').innerHTML = previewHtml(scaleBy(per100, g));
   $('#beefLog').disabled = g <= 0;
   $('#beefHint').textContent =
     beefState === 'cooked'
@@ -223,11 +361,13 @@ $('#beefLog').addEventListener('click', () => {
   const fat = beefFatValue();
   const g = num(beefGrams.value);
   if (!g) return;
-  addEntry(entryFrom(`Ground beef ${100 - fat}/${fat} (${beefState})`, groundBeefPer100(fat, beefState === 'cooked'), g));
+  const food = { name: `Ground beef ${100 - fat}/${fat} (${beefState})`, basis: '100g', per100: groundBeefPer100(fat, beefState === 'cooked') };
+  addEntry(makeEntry(food, { grams: g }));
   settings.lastBeefFat = fat;
   store.saveSettings(settings);
   beefGrams.value = '';
   renderBeef();
+  renderAdd();
 });
 
 function previewHtml(v) {
@@ -243,6 +383,7 @@ function openSheet(html) {
   $('#sheet').hidden = false;
   $('#sheetBackdrop').hidden = false;
   document.body.style.overflow = 'hidden';
+  $('#sheet').scrollTop = 0;
   return $('#sheetBody');
 }
 function closeSheet() {
@@ -258,56 +399,103 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('#sheet').hidden) dismissSheet();
 });
 
-const DEFAULT_CHIPS = [[50], [100], [150], [200], [250]];
+const GRAM_CHIPS = [50, 100, 150, 200, 250];
+const COUNT_CHIPS = [0.5, 1, 2, 3];
 
-/** Grams input + live preview. Used for built-ins, My Foods, and editing entries. */
-function amountSheet({ name, per100, sub = '', unit = 'g', chips = DEFAULT_CHIPS, initialGrams = '', confirmText = 'Log it', onConfirm, extraButtons = '' }) {
+/**
+ * Amount sheet for any food: grams/ml, or a portion ("1 medium apple"), or units for per-unit foods.
+ * initial = { grams, portion?, qty? } (e.g. when editing an entry or re-logging from history).
+ */
+function foodSheet(food, { initial = food.lastAmount, confirmText = 'Log it', onConfirm, extraButtons = '', mealPicker = false, meal } = {}) {
+  const base = food.basis === 'unit' ? 'unit' : food.basis === '100ml' ? 'ml' : 'g';
+  const modes = base === 'unit'
+    ? [{ id: 'unit', label: food.unitName || 'serving', grams: null }]
+    : [{ id: 'base', label: base, grams: null }, ...(food.portions || []).map(([label, g], i) => ({ id: 'p' + i, label: `${portionName(label)} (${fmt(g)} ${base})`, raw: label, grams: g }))];
+  let modeId = modes[0].id;
+  let amt = '';
+  if (initial) {
+    const pi = initial.portion ? modes.findIndex((m) => m.raw === initial.portion.label) : -1;
+    if (pi > 0) {
+      modeId = modes[pi].id;
+      amt = initial.qty ?? '';
+    } else amt = initial.grams ?? '';
+  }
   const root = openSheet(`
-    <h3>${esc(name)}</h3>
-    <p class="sub">${esc(sub) || `per 100 ${unit}: ${Math.round(per100.kcal)} kcal · ${fmt(per100.protein)}P ${fmt(per100.carbs)}C ${fmt(per100.fat)}F`}</p>
-    <label class="field"><span>Amount (${unit})</span>
-      <input type="number" id="amtGrams" inputmode="decimal" min="0" value="${esc(initialGrams)}" placeholder="0" /></label>
-    <div class="chips">${chips.map(([g, label]) => `<button class="chip" data-g="${g}">${label || g + ' ' + unit}</button>`).join('')}</div>
+    <h3>${esc(food.name)}</h3>
+    <p class="sub">${esc(foodSubline({ ...food, lastAmount: null }))}${food.source ? `<br>${esc(food.source)}` : ''}</p>
+    <div class="amount-row">
+      <label class="field"><span>Amount</span>
+        <input type="number" id="amtVal" inputmode="decimal" min="0" value="${esc(amt)}" placeholder="0" /></label>
+      ${modes.length > 1
+        ? `<label class="field"><span>Measured in</span><select id="amtMode">${modes.map((m) => `<option value="${m.id}">${esc(m.label)}</option>`).join('')}</select></label>`
+        : `<div class="field unit-tag"><span>&nbsp;</span><b>${esc(modes[0].label)}</b></div>`}
+    </div>
+    <div class="chips" id="amtChips"></div>
+    ${mealPicker ? `<label class="field"><span>Meal</span><select id="amtMeal">${MEALS.map((m) => `<option${m === meal ? ' selected' : ''}>${m}</option>`).join('')}</select></label>` : ''}
     <div class="preview" id="amtPreview"></div>
     <button class="btn primary" id="amtOk">${esc(confirmText)}</button>
     ${extraButtons}`);
-  const input = $('#amtGrams', root);
+  const input = $('#amtVal', root);
+  const modeSel = $('#amtMode', root);
+  if (modeSel) modeSel.value = modeId;
+  const current = () => modes.find((m) => m.id === (modeSel ? modeSel.value : modeId));
+  const amount = () => {
+    const m = current();
+    const v = num(input.value);
+    if (m.grams) return { grams: round1(v * m.grams), portion: { label: m.raw, grams: m.grams }, qty: v };
+    return { grams: v };
+  };
+  const chips = () => {
+    const m = current();
+    const list = m.id === 'base' ? GRAM_CHIPS : COUNT_CHIPS;
+    $('#amtChips', root).innerHTML = list.map((g) => `<button class="chip" type="button" data-g="${g}">${m.id === 'base' ? `${g} ${base}` : g}</button>`).join('');
+    $$('#amtChips .chip', root).forEach((c) =>
+      c.addEventListener('click', () => {
+        input.value = c.dataset.g;
+        update();
+      }),
+    );
+  };
   const update = () => {
-    $('#amtPreview', root).innerHTML = previewHtml(scale(per100, num(input.value)));
-    $('#amtOk', root).disabled = num(input.value) <= 0;
+    const a = amount();
+    $('#amtPreview', root).innerHTML = previewHtml(scaleBy(food.per100, a.grams, base === 'unit' ? 'unit' : base));
+    $('#amtOk', root).disabled = a.grams <= 0;
   };
   input.addEventListener('input', update);
-  $$('.chip', root).forEach((c) =>
-    c.addEventListener('click', () => {
-      input.value = c.dataset.g;
-      update();
-    }),
-  );
+  modeSel?.addEventListener('change', () => {
+    if (current().grams && !num(input.value)) input.value = 1;
+    chips();
+    update();
+  });
   $('#amtOk', root).addEventListener('click', () => {
-    const g = num(input.value);
-    if (!g) return;
-    if (onConfirm) onConfirm(g);
-    else addEntry(entryFrom(name, per100, g, unit));
+    const a = amount();
+    if (!(a.grams > 0)) return;
+    const chosenMeal = $('#amtMeal', root)?.value;
+    if (onConfirm) onConfirm(a, chosenMeal);
+    else {
+      addEntry(makeEntry(food, a));
+      addQuery = '';
+      renderAdd();
+    }
     closeSheet();
   });
+  chips();
   update();
   setTimeout(() => input.focus(), 250);
   return root;
 }
 
 function myFoodSheet(id) {
-  const f = store.getFoods().find((x) => x.id === id);
+  const f = myFoods().find((x) => x.id === id);
   if (!f) return;
-  const unit = f.basis === '100ml' ? 'ml' : 'g';
-  const root = amountSheet({
-    name: f.name,
-    per100: f.per100,
-    unit,
+  const last = historyFoods().find((h) => h.name.toLowerCase() === f.name.toLowerCase());
+  const root = foodSheet(f, {
+    initial: last?.lastAmount,
     extraButtons: `<div class="btn-row" style="margin-top:10px">
-      <button class="btn ghost" id="foodEdit">Edit values</button>
+      <button class="btn ghost" id="foodEdit">Edit food</button>
       <button class="btn danger" id="foodDel">Delete food</button></div>`,
   });
-  $('#foodEdit', root).addEventListener('click', () => reviewSheet({ prefill: f, editingId: f.id }));
+  $('#foodEdit', root).addEventListener('click', () => foodEditor({ food: f }));
   $('#foodDel', root).addEventListener('click', () => {
     store.saveFoods(store.getFoods().filter((x) => x.id !== id));
     closeSheet();
@@ -319,56 +507,250 @@ function myFoodSheet(id) {
 function editEntrySheet(id) {
   const e = store.getLog(viewDate).find((x) => x.id === id);
   if (!e) return;
-  const del = `<button class="btn danger wide" id="entryDel">Delete entry</button>`;
-  let root;
-  if (e.per100 && e.grams) {
-    root = amountSheet({
-      name: e.name,
-      per100: e.per100,
-      unit: e.unit || 'g',
-      initialGrams: e.grams,
-      confirmText: 'Save',
-      onConfirm: (g) => updateEntry(id, { grams: g, ...scale(e.per100, g) }),
-      extraButtons: del,
-    });
-  } else {
-    root = manualSheet({ prefill: e, onSave: (v) => updateEntry(id, v), extraButtons: del });
-  }
+  const food = fromEntry(e, viewDate);
+  const isToday = viewDate === store.todayKey();
+  const root = foodSheet(food, {
+    initial: food.lastAmount,
+    confirmText: 'Save',
+    mealPicker: true,
+    meal: mealOf(e),
+    onConfirm: (a, meal) => {
+      const unit = food.basis === 'unit' ? 'unit' : food.basis === '100ml' ? 'ml' : 'g';
+      updateEntry(id, {
+        meal,
+        grams: a.grams,
+        portion: a.portion || null,
+        qty: a.qty || null,
+        ...(e.per100 && e.grams ? {} : { per100: food.per100, unit: 'unit', unitName: food.unitName, basis: 'unit' }),
+        ...scaleBy(food.per100, a.grams, unit),
+      });
+    },
+    extraButtons: `
+      <div class="btn-row" style="margin-top:10px">
+        <button class="btn ghost" id="entryValues">Edit values</button>
+        ${isToday ? '' : '<button class="btn ghost" id="entryCopy">Copy to today</button>'}
+      </div>
+      <button class="btn danger wide" id="entryDel" style="margin-top:0">Delete entry</button>`,
+  });
+  $('#entryValues', root).addEventListener('click', () => foodEditor({ food, entryId: id }));
+  $('#entryCopy', root)?.addEventListener('click', () => {
+    copyEntries([e], store.todayKey(), mealOf(e));
+    closeSheet();
+  });
   $('#entryDel', root).addEventListener('click', () => {
     deleteEntry(id);
     closeSheet();
   });
 }
 
-function manualSheet({ prefill = {}, onSave, extraButtons = '' } = {}) {
+/**
+ * Create or edit a food by hand.
+ *  - new (no args): enter values per 100 g / 100 ml / 1 unit, log it, optionally save it to My Foods
+ *  - { food }: edit a saved food
+ *  - { food, entryId }: fix the values of a logged entry (amount stays the same)
+ */
+function foodEditor({ food = null, entryId = null } = {}) {
+  const editingFood = Boolean(food && !entryId);
+  const editingEntry = Boolean(entryId);
+  const f = food || { name: '', basis: '100g', per100: { kcal: '', protein: '', carbs: '', fat: '' } };
+  const unitPortion = f.portions?.find(([l]) => /^1 /.test(l));
+  const unitName = f.basis === 'unit' ? f.unitName || '' : unitPortion ? portionName(unitPortion[0]) : '';
+  const unitWeight = unitPortion ? unitPortion[1] : '';
+  const v = (x) => (x === '' || x == null ? '' : round1(Number(x)));
   const root = openSheet(`
-    <h3>${prefill.name ? 'Edit entry' : 'Manual entry'}</h3>
-    <p class="sub">Enter totals for what you ate.</p>
-    <label class="field"><span>Name</span><input id="mName" value="${esc(prefill.name || '')}" placeholder="e.g. Restaurant salad" /></label>
-    <div class="field-grid">
-      <label class="field"><span>Calories</span><input type="number" inputmode="decimal" id="mKcal" value="${prefill.kcal ?? ''}" /></label>
-      <label class="field"><span>Protein g</span><input type="number" inputmode="decimal" id="mP" value="${prefill.protein ?? ''}" /></label>
-      <label class="field"><span>Carbs g</span><input type="number" inputmode="decimal" id="mC" value="${prefill.carbs ?? ''}" /></label>
-      <label class="field"><span>Fat g</span><input type="number" inputmode="decimal" id="mF" value="${prefill.fat ?? ''}" /></label>
+    <h3>${editingFood ? 'Edit food' : editingEntry ? 'Edit values' : 'Manual entry'}</h3>
+    <p class="sub">${editingEntry ? 'Fix the values; the amount you ate stays the same.' : 'Enter the values from the package, a website, or your own estimate.'}</p>
+    <label class="field"><span>Name</span><input id="mName" value="${esc(f.name)}" placeholder="e.g. Banana, Protein bar, Shakshuka" /></label>
+    <label class="field"><span>Values are for</span>
+      <select id="mBasis">
+        <option value="100g">100 g</option>
+        <option value="100ml">100 ml</option>
+        <option value="unit">1 whole unit (1 apple, 1 bar, 1 serving…)</option>
+      </select></label>
+    <div class="field-row">
+      <label class="field"><span>Unit name <small id="mUnitOpt">(optional)</small></span><input id="mUnit" value="${esc(unitName)}" placeholder="e.g. banana, slice" /></label>
+      <label class="field" id="mWeightF"><span>1 unit weighs (g)</span><input type="number" inputmode="decimal" id="mWeight" value="${esc(unitWeight)}" placeholder="optional" /></label>
     </div>
-    <button class="btn primary" id="mOk">${prefill.name ? 'Save' : 'Log it'}</button>
-    ${extraButtons}`);
-  $('#mOk', root).addEventListener('click', () => {
-    const v = {
-      name: $('#mName', root).value.trim() || 'Quick add',
+    <div class="field-grid">
+      <label class="field"><span id="mKcalL">Calories</span><input type="number" inputmode="decimal" id="mKcal" value="${v(f.per100.kcal)}" /></label>
+      <label class="field"><span>Protein g</span><input type="number" inputmode="decimal" id="mP" value="${v(f.per100.protein)}" /></label>
+      <label class="field"><span>Carbs g</span><input type="number" inputmode="decimal" id="mC" value="${v(f.per100.carbs)}" /></label>
+      <label class="field"><span>Fat g</span><input type="number" inputmode="decimal" id="mF" value="${v(f.per100.fat)}" /></label>
+    </div>
+    <p class="warn" id="mWarn" hidden></p>
+    ${editingFood || editingEntry ? '' : `
+    <div class="amount-row">
+      <label class="field"><span>Amount eaten</span><input type="number" inputmode="decimal" id="mAmt" placeholder="0" /></label>
+      <label class="field"><span>Measured in</span><select id="mAmtMode"></select></label>
+    </div>
+    <div class="preview" id="mPreview"></div>
+    <label class="check"><input type="checkbox" id="mSave" /> Save to My Foods for next time</label>`}
+    <button class="btn primary" id="mOk">${editingFood || editingEntry ? 'Save' : 'Log it'}</button>
+    ${editingFood || editingEntry ? '' : '<button class="btn ghost wide" id="mSaveOnly" style="margin-top:10px">Save to My Foods without logging</button>'}`);
+  const basisSel = $('#mBasis', root);
+  basisSel.value = f.basis || '100g';
+
+  const read = () => {
+    const basis = basisSel.value;
+    const unit = $('#mUnit', root).value.trim();
+    const weight = num($('#mWeight', root).value);
+    const per100 = {
       kcal: Math.round(num($('#mKcal', root).value)),
       protein: round1(num($('#mP', root).value)),
       carbs: round1(num($('#mC', root).value)),
       fat: round1(num($('#mF', root).value)),
     };
-    if (onSave) onSave(v);
-    else addEntry({ ...v, grams: null, per100: null });
+    const out = { name: $('#mName', root).value.trim() || 'Quick add', basis, per100 };
+    if (basis === 'unit') {
+      out.unitName = unit || 'serving';
+      out.portions = null;
+    } else {
+      out.unitName = null;
+      // Keep other saved portions; replace the "1 <unit>" one.
+      const others = (f.portions || []).filter(([l]) => l !== unitPortion?.[0]);
+      out.portions = unit && weight ? [[`1 ${unit}`, weight], ...others] : others.length ? others : null;
+    }
+    return out;
+  };
+  const sync = () => {
+    const basis = basisSel.value;
+    const isUnit = basis === 'unit';
+    $('#mWeightF', root).hidden = isUnit;
+    $('#mUnitOpt', root).textContent = isUnit ? '' : '(optional)';
+    $('#mKcalL', root).textContent = isUnit ? 'Calories (per unit)' : `Calories (per 100 ${basis === '100ml' ? 'ml' : 'g'})`;
+    const food = read();
+    const w = energyCheck(food.per100);
+    $('#mWarn', root).hidden = !w;
+    $('#mWarn', root).textContent = w;
+    const modeSel = $('#mAmtMode', root);
+    if (!modeSel) return;
+    const opts = isUnit
+      ? [['unit', food.unitName]]
+      : [['base', basis === '100ml' ? 'ml' : 'g'], ...(food.portions || []).map(([l, g], i) => ['p' + i, `${portionName(l)} (${fmt(g)} g)`])];
+    const prev = modeSel.value;
+    modeSel.innerHTML = opts.map(([id, l]) => `<option value="${id}">${esc(l)}</option>`).join('');
+    if (opts.some(([id]) => id === prev)) modeSel.value = prev;
+    const a = amount(food);
+    $('#mPreview', root).innerHTML = previewHtml(scaleBy(food.per100, a.grams, isUnit ? 'unit' : 'g'));
+    $('#mOk', root).disabled = !(a.grams > 0);
+  };
+  const amount = (food) => {
+    const v = num($('#mAmt', root).value);
+    const m = $('#mAmtMode', root).value;
+    if (m && m.startsWith('p')) {
+      const [label, g] = food.portions[Number(m.slice(1))];
+      return { grams: round1(v * g), portion: { label, grams: g }, qty: v };
+    }
+    return { grams: v };
+  };
+  $$('input, select', root).forEach((el) => el.addEventListener('input', sync));
+  sync();
+
+  const saveFood = (food) => {
+    const foods = store.getFoods();
+    const match = editingFood ? foods.find((x) => x.id === f.id) : foods.find((x) => x.name.toLowerCase() === food.name.toLowerCase());
+    if (match) Object.assign(match, food);
+    else foods.unshift({ id: store.uid(), ...food });
+    store.saveFoods(foods);
+  };
+
+  $('#mOk', root).addEventListener('click', () => {
+    const food = read();
+    if (editingFood) {
+      saveFood(food);
+      toast('Food updated');
+    } else if (editingEntry) {
+      const e = store.getLog(viewDate).find((x) => x.id === entryId);
+      if (e) {
+        // Keep the amount: same grams, or same count of units/portions.
+        const unit = food.basis === 'unit' ? 'unit' : food.basis === '100ml' ? 'ml' : 'g';
+        const sameKind = (e.unit || 'g') === unit || (!e.per100 && unit === 'unit');
+        const grams = sameKind ? e.grams || 1 : unit === 'unit' ? 1 : 100;
+        updateEntry(entryId, { ...makeEntry(food, { grams, portion: sameKind ? e.portion : null, qty: sameKind ? e.qty : null }), meal: e.meal });
+      }
+      toast('Entry updated');
+    } else {
+      const a = amount(food);
+      if (!(a.grams > 0)) return;
+      if ($('#mSave', root).checked) saveFood(food);
+      addEntry(makeEntry(food, a));
+    }
     closeSheet();
+    renderAdd();
   });
-  setTimeout(() => $('#mName', root).focus(), 250);
+  $('#mSaveOnly', root)?.addEventListener('click', () => {
+    saveFood(read());
+    closeSheet();
+    renderAdd();
+    toast('Saved to My Foods');
+  });
+  if (!editingFood && !editingEntry) setTimeout(() => $('#mName', root).focus(), 250);
   return root;
 }
-$('#manualBtn').addEventListener('click', () => manualSheet());
+$('#manualBtn').addEventListener('click', () => foodEditor());
+$('#manualBtn2').addEventListener('click', () => {
+  const r = foodEditor();
+  $('#mName', r).value = addQuery.trim();
+});
+
+/** Copy single items or whole meals from another day into the day being viewed. */
+function copySheet(fromDate = dayBefore(viewDate)) {
+  const recentDays = store.logDates().filter((d) => d !== viewDate && store.getLog(d).length).slice(0, 7);
+  const root = openSheet(`
+    <h3>Copy from another day</h3>
+    <p class="sub">Into ${esc(dateText(viewDate))}. Copies are separate entries — change their amounts afterwards without touching the original day.</p>
+    ${recentDays.length ? `<div class="chips">${recentDays.map((d) => `<button class="chip${d === fromDate ? ' on' : ''}" type="button" data-d="${d}">${esc(dateText(d))}</button>`).join('')}</div>` : ''}
+    <div class="field-row">
+      <label class="field"><span>From day</span><input type="date" id="cpDate" value="${fromDate}" max="${store.todayKey()}" /></label>
+      <label class="field"><span>Put into</span><select id="cpMeal"><option value="">Same meal</option>${MEALS.map((m) => `<option>${m}</option>`).join('')}</select></label>
+    </div>
+    <div id="cpList"></div>
+    <button class="btn ghost wide" id="cpDone">Done</button>`);
+  const list = $('#cpList', root);
+  const render = () => {
+    const date = $('#cpDate', root).value;
+    $$('.chips .chip', root).forEach((c) => c.classList.toggle('on', c.dataset.d === date));
+    const entries = date ? store.getLog(date) : [];
+    if (!entries.length) {
+      list.innerHTML = `<p class="empty">Nothing logged on ${esc(date ? dateText(date) : 'that day')}.</p>`;
+      return;
+    }
+    list.innerHTML = MEALS.map((meal) => {
+      const items = entries.filter((e) => mealOf(e) === meal);
+      if (!items.length) return '';
+      return `<div class="meal-head"><h2 class="section-title">${meal} <small>${Math.round(totals(items).kcal)} kcal</small></h2>
+          <button class="mini" data-meal="${meal}">Copy whole meal</button></div>
+        <ul class="list">${items.map((e) => `<li data-id="${e.id}"><div class="li-main"><div class="li-name">${esc(e.name)}</div>
+          <div class="li-sub">${esc(amountText(e))}${amountText(e) ? ' · ' : ''}${Math.round(e.kcal)} kcal</div></div>
+          <span class="li-add" aria-hidden="true">+</span></li>`).join('')}</ul>`;
+    }).join('');
+    const target = () => $('#cpMeal', root).value || null;
+    $$('button[data-meal]', list).forEach((b) =>
+      b.addEventListener('click', () => {
+        copyEntries(entries.filter((e) => mealOf(e) === b.dataset.meal), viewDate, target() || b.dataset.meal);
+        b.textContent = 'Copied ✓';
+      }),
+    );
+    $$('li', list).forEach((li) =>
+      li.addEventListener('click', () => {
+        const e = entries.find((x) => x.id === li.dataset.id);
+        copyEntries([e], viewDate, target() || mealOf(e));
+        li.classList.add('copied');
+        $('.li-add', li).textContent = '✓';
+      }),
+    );
+  };
+  $('#cpDate', root).addEventListener('change', render);
+  $$('.chips .chip', root).forEach((c) =>
+    c.addEventListener('click', () => {
+      $('#cpDate', root).value = c.dataset.d;
+      render();
+    }),
+  );
+  $('#cpDone', root).addEventListener('click', closeSheet);
+  render();
+}
+$('#copyDayBtn').addEventListener('click', () => copySheet());
 
 // ---------- scanning --------------------------------------------------------
 // Flow: photo → crop to the table → read (Claude or offline) → review → log.
@@ -643,70 +1025,73 @@ function failSheet(message, cleaned) {
   $('#failCancel', r).addEventListener('click', endScan);
 }
 
-/** Editable per-100 values (from a scan or an existing food) + grams → log. */
-function reviewSheet({ prefill, photo, editingId, fromScan = false }) {
-  const p = prefill.per100;
-  const editing = Boolean(editingId);
+
+/** Editable per-100 values from a scan (or typed in after a failed scan) + grams → log. */
+function reviewSheet({ prefill, photo, fromScan = false }) {
+  // What the scanner itself read — kept so the corrections you make can be learned.
+  const rawRead = { ...prefill.per100 };
+  const learned = fromScan ? applyLearning(rawRead, prefill.labelNumbers) : null;
+  const p = learned ? learned.per100 : prefill.per100;
+  const name = learned?.name && !prefill.name ? learned.name : prefill.name;
   const root = openSheet(`
     ${photo ? `<img class="sheet-photo" src="${photo}" alt="Label photo" />` : ''}
-    <h3>${editing ? 'Edit food' : 'Check the label values'}</h3>
-    ${prefill.engine ? `<p class="sub">Read by ${esc(prefill.engine)}. Fix anything that's off.</p>` : ''}
-    ${prefill.notes ? `<p class="${prefill.energyOk ? 'okmsg' : 'warn'}">${esc(prefill.notes)}</p>` : ''}
+    <h3>Check the label values</h3>
+    ${prefill.engine ? `<p class="sub">Read by ${esc(prefill.engine)}. Fix anything that's off — the app remembers your fixes.</p>` : ''}
+    ${learned ? `<p class="okmsg" id="rLearned">${esc(learned.note)} <button class="linkbtn" type="button" id="rUndoLearn">Use what was read instead</button></p>` : ''}
+    ${prefill.notes && !learned ? `<p class="${prefill.energyOk ? 'okmsg' : 'warn'}">${esc(prefill.notes)}</p>` : ''}
     <div id="seenSlot"></div>
-    <label class="field"><span>Product name</span><input id="rName" value="${esc(prefill.name)}" placeholder="e.g. Tnuva cottage 5%" /></label>
+    <label class="field"><span>Product name</span><input id="rName" value="${esc(name)}" placeholder="e.g. Tnuva cottage 5%" /></label>
     <label class="field"><span>Values are per</span>
       <select id="rBasis"><option value="100g">100 g</option><option value="100ml">100 ml</option></select></label>
     <div class="field-grid">
-      <label class="field"><span>Calories</span><input type="number" inputmode="decimal" id="rKcal" value="${p.kcal}" /></label>
-      <label class="field"><span>Protein g</span><input type="number" inputmode="decimal" id="rP" value="${p.protein}" /></label>
-      <label class="field"><span>Carbs g</span><input type="number" inputmode="decimal" id="rC" value="${p.carbs}" /></label>
-      <label class="field"><span>Fat g</span><input type="number" inputmode="decimal" id="rF" value="${p.fat}" /></label>
+      <label class="field"><span>Calories</span><input type="number" inputmode="decimal" id="rKcal" value="${p.kcal ?? ''}" /></label>
+      <label class="field"><span>Protein g</span><input type="number" inputmode="decimal" id="rP" value="${p.protein ?? ''}" /></label>
+      <label class="field"><span>Carbs g</span><input type="number" inputmode="decimal" id="rC" value="${p.carbs ?? ''}" /></label>
+      <label class="field"><span>Fat g</span><input type="number" inputmode="decimal" id="rF" value="${p.fat ?? ''}" /></label>
     </div>
     ${prefill.labelNumbers?.length ? `<div class="numpick" id="rNums">
       <span>Numbers on the label, top to bottom. Tap a box above, then its number:</span>
       <div class="chips">${prefill.labelNumbers.map((n) => `<button class="chip" type="button" data-v="${n}">${n}</button>`).join('')}</div>
     </div>` : ''}
     <p class="warn" id="rWarn" hidden></p>
-    ${editing ? '' : `
     <label class="check"><input type="checkbox" id="rSave" checked /> Save to My Foods</label>
     <label class="field"><span id="rAmtLabel">Amount eaten (g)</span>
       <input type="number" inputmode="decimal" id="rGrams" placeholder="0" /></label>
-    <div class="preview" id="rPreview"></div>`}
-    <button class="btn primary" id="rOk">${editing ? 'Save food' : 'Log it'}</button>
-    ${editing ? '' : '<button class="btn ghost wide" id="rSaveOnly" style="margin-top:10px">Save to My Foods without logging</button>'}
+    <div class="preview" id="rPreview"></div>
+    <button class="btn primary" id="rOk">Log it</button>
+    <button class="btn ghost wide" id="rSaveOnly" style="margin-top:10px">Save to My Foods without logging</button>
     ${fromScan ? `<div class="btn-row" style="margin-top:10px">
       <button class="btn ghost" id="rRetry">Retry</button>
       <button class="btn ghost" id="rRecrop">Re-crop</button>
       <button class="btn ghost" id="rCancel">Cancel</button></div>` : ''}`);
 
   $('#rBasis', root).value = prefill.basis === '100ml' ? '100ml' : '100g';
+  const boxes = { kcal: '#rKcal', protein: '#rP', carbs: '#rC', fat: '#rF' };
   const read = () => ({
     name: $('#rName', root).value.trim() || 'Scanned food',
     basis: $('#rBasis', root).value,
-    per100: {
-      kcal: num($('#rKcal', root).value),
-      protein: num($('#rP', root).value),
-      carbs: num($('#rC', root).value),
-      fat: num($('#rF', root).value),
-    },
+    per100: Object.fromEntries(Object.entries(boxes).map(([k, s]) => [k, num($(s, root).value)])),
   });
   const update = () => {
     const v = read();
     const w = energyCheck(v.per100);
     $('#rWarn', root).hidden = !w;
     $('#rWarn', root).textContent = w;
-    if (!editing) {
-      const unit = v.basis === '100ml' ? 'ml' : 'g';
-      $('#rAmtLabel', root).textContent = `Amount eaten (${unit})`;
-      const g = num($('#rGrams', root).value);
-      $('#rPreview', root).innerHTML = previewHtml(scale(v.per100, g));
-      $('#rOk', root).disabled = g <= 0;
-    }
+    const unit = v.basis === '100ml' ? 'ml' : 'g';
+    $('#rAmtLabel', root).textContent = `Amount eaten (${unit})`;
+    const g = num($('#rGrams', root).value);
+    $('#rPreview', root).innerHTML = previewHtml(scaleBy(v.per100, g));
+    $('#rOk', root).disabled = g <= 0;
   };
   $$('input, select', root).forEach((el) => el.addEventListener('input', update));
+  $('#rUndoLearn', root)?.addEventListener('click', () => {
+    for (const [k, s] of Object.entries(boxes)) $(s, root).value = rawRead[k] ?? '';
+    $('#rLearned', root).remove();
+    update();
+  });
 
   // Tap-to-fill: the selected macro box (default: first empty one) takes the tapped number.
-  const macroBoxes = ['#rKcal', '#rP', '#rC', '#rF'].map((s) => $(s, root));
+  const macroBoxes = Object.values(boxes).map((s) => $(s, root));
   let target = macroBoxes.find((b) => b.value === '') || null;
   const mark = () => macroBoxes.forEach((b) => b.classList.toggle('picking', b === target && $('#rNums', root) != null));
   macroBoxes.forEach((b) => b.addEventListener('focus', () => ((target = b), mark())));
@@ -735,27 +1120,22 @@ function reviewSheet({ prefill, photo, editingId, fromScan = false }) {
 
   const saveFood = (v) => {
     const foods = store.getFoods();
-    const match = editingId
-      ? foods.find((f) => f.id === editingId)
-      : foods.find((f) => f.name.toLowerCase() === v.name.toLowerCase());
+    const match = foods.find((f) => f.name.toLowerCase() === v.name.toLowerCase());
     if (match) Object.assign(match, v);
     else foods.unshift({ id: store.uid(), ...v });
     store.saveFoods(foods);
   };
+  const learn = (v) => {
+    if (fromScan) recordCorrection(rawRead, v.per100, v.name, prefill.labelNumbers);
+  };
 
   $('#rOk', root).addEventListener('click', () => {
     const v = read();
-    if (editing) {
-      saveFood(v);
-      closeSheet();
-      renderAdd();
-      toast('Food updated');
-      return;
-    }
     const g = num($('#rGrams', root).value);
     if (!g) return;
+    learn(v);
     if ($('#rSave', root).checked) saveFood(v);
-    addEntry(entryFrom(v.name, v.per100, g, v.basis === '100ml' ? 'ml' : 'g'));
+    addEntry(makeEntry(v, { grams: g }));
     if (fromScan) endScan();
     else closeSheet();
     renderAdd();
@@ -766,8 +1146,10 @@ function reviewSheet({ prefill, photo, editingId, fromScan = false }) {
     $('#rRecrop', root).addEventListener('click', cropSheet);
     $('#rCancel', root).addEventListener('click', endScan);
   }
-  $('#rSaveOnly', root)?.addEventListener('click', () => {
-    saveFood(read());
+  $('#rSaveOnly', root).addEventListener('click', () => {
+    const v = read();
+    learn(v);
+    saveFood(v);
     if (fromScan) endScan();
     else closeSheet();
     renderAdd();
@@ -781,6 +1163,10 @@ function renderSettings() {
   for (const [k, sel] of Object.entries(tInputs)) $(sel).value = settings.targets[k];
   $('#apiKey').value = settings.apiKey;
   $('#ocrMode').value = settings.ocrMode;
+  const s = learnStats();
+  $('#learnStats').textContent = s.scans
+    ? `Remembered ${s.scans} scan${s.scans === 1 ? '' : 's'} (${s.corrected} corrected by you)${s.patterns ? `, ${s.patterns} repeated misread pattern${s.patterns === 1 ? '' : 's'} learned` : ''}.`
+    : 'Nothing learned yet. Scan a label and fix any wrong numbers before saving.';
 }
 for (const [k, sel] of Object.entries(tInputs)) {
   $(sel).addEventListener('change', (e) => {
@@ -797,6 +1183,11 @@ $('#apiKey').addEventListener('change', (e) => {
 $('#ocrMode').addEventListener('change', (e) => {
   settings.ocrMode = e.target.value;
   store.saveSettings(settings);
+});
+$('#learnReset').addEventListener('click', () => {
+  resetLearning();
+  renderSettings();
+  toast('Scanner corrections forgotten');
 });
 $('#exportBtn').addEventListener('click', () => {
   const blob = new Blob([store.exportAll()], { type: 'application/json' });

@@ -202,9 +202,9 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 2px 0 10
 
 .toast {
   position: fixed; left: 50%; transform: translateX(-50%);
-  bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 30;
+  top: calc(10px + env(safe-area-inset-top)); z-index: 30;
   background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 14px;
-  max-width: calc(100% - 32px); box-shadow: 0 6px 20px rgba(0,0,0,.2);
+  max-width: calc(100% - 32px); box-shadow: 0 6px 20px rgba(0,0,0,.2); pointer-events: none;
 }
 
 /* crop */
@@ -233,3 +233,31 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 2px 0 10
 .loupe::before, .loupe::after { content: ""; position: absolute; background: var(--accent); }
 .loupe::before { left: 50%; top: 22%; bottom: 22%; width: 2px; transform: translateX(-50%); }
 .loupe::after { top: 50%; left: 22%; right: 22%; height: 2px; transform: translateY(-50%); }
+
+/* meals */
+.meal-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; }
+.meal-head .section-title { margin-bottom: 8px; }
+.meal-head .section-title small { color: var(--muted); margin-left: 4px; font-variant-numeric: tabular-nums; }
+.meal-actions { display: flex; gap: 6px; margin-bottom: 6px; flex: none; }
+.mini { border: 1px solid var(--line); background: var(--card); color: var(--accent); border-radius: 99px; padding: 5px 11px; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+#meals .meal + .meal .section-title { margin-top: 18px; }
+
+/* add: meal picker + search */
+.seg.wide { display: flex; width: 100%; margin-bottom: 12px; }
+.seg.wide .seg-btn { flex: 1; padding: 8px 2px; }
+.search { position: relative; margin-bottom: 14px; }
+.search svg { position: absolute; left: 12px; top: 50%; width: 20px; height: 20px; transform: translateY(-50%); fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; pointer-events: none; }
+.search input { width: 100%; padding: 12px 40px 12px 40px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); font-size: 17px; -webkit-appearance: none; appearance: none; }
+.search input::-webkit-search-cancel-button { display: none; }
+.search input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.search-clear { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 40px; height: 40px; border: 0; background: none; font-size: 22px; color: var(--muted); cursor: pointer; }
+#addResults .section-title:first-child { margin-top: 4px; }
+
+/* amount sheet */
+.amount-row { display: grid; grid-template-columns: 1fr 2fr; gap: 10px; }
+.unit-tag b { display: block; padding: 12px 4px; font-weight: 600; }
+.chip.on { background: var(--accent-soft); border-color: var(--accent); }
+
+/* copy sheet */
+.li-add { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); font-weight: 700; flex: none; }
+.list li.copied { opacity: .6; }

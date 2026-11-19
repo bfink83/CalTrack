@@ -39,6 +39,23 @@ export function saveFoods(list) { set('foods', list); }
 export function getLog(date) { return get('log.' + date, []); }
 export function saveLog(date, entries) { set('log.' + date, entries); }
 
+/** Every date that has a log, newest first. */
+export function logDates() {
+  const out = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k.startsWith(PREFIX + 'log.')) out.push(k.slice(PREFIX.length + 4));
+    }
+  } catch {
+    for (const k of mem.keys()) if (k.startsWith('log.')) out.push(k.slice(4));
+  }
+  return out.sort().reverse();
+}
+
+export function getLearn() { return get('learn', { scans: [], digits: {}, shifts: {} }); }
+export function saveLearn(v) { set('learn', v); }
+
 export function uid() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 }

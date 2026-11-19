@@ -19,4 +19,12 @@ Open the HTTPS URL in Safari, then Share → **Add to Home Screen**. It then wor
 
 Either way you confirm the numbers before anything is saved. Every scanned product is kept in **My Foods**, so you scan each product once.
 
+When you fix a scanned number before saving, the app remembers it: the same product fills in your corrected values next time, and misreads you've fixed repeatedly are tried automatically.
+
+## Food search
+The search box on **Add** looks through your saved foods, everything you've logged before, and the full USDA SR Legacy database (7,000+ foods), which is bundled in `data/usda-sr.json`. That makes it free with no API key, and it works offline. To rebuild the database, see `tools/build_usda.py`.
+
+## Meals and copying
+Entries are grouped into Breakfast / Lunch / Dinner / Snacks. Copy single items or whole meals from any earlier day, and copies stay editable.
+
 See `PLAN.md` for the design and data sources.

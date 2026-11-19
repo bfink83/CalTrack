@@ -31,6 +31,7 @@ export const BUILTIN_FOODS = [
     name: 'Egg, whole (≈50 g each, no shell)',
     source: 'USDA FDC — Egg, whole, raw, fresh',
     per100: { kcal: 143, protein: 12.56, carbs: 0.72, fat: 9.51 },
+    portions: [['1 large egg', 50]],
   },
 ];
 
@@ -75,6 +76,14 @@ export function groundBeefPer100(fatPct, cooked = false) {
     carbs: 0,
     fat: round1(lerp(a.fat, b.fat)),
   };
+}
+
+/**
+ * Values for an amount. `per100` holds values per the food's basis: per 100 g/ml normally,
+ * or per 1 unit when unit === 'unit' (e.g. "1 sandwich" with no known weight).
+ */
+export function scaleBy(per100, amount, unit = 'g') {
+  return scale(per100, unit === 'unit' ? (Number(amount) || 0) * 100 : amount);
 }
 
 export function scale(per100, grams) {

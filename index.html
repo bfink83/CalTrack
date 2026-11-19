@@ -51,14 +51,38 @@
         </div>
       </div>
 
-      <h2 class="section-title">Logged</h2>
-      <ul class="list" id="entryList"></ul>
-      <p class="empty" id="emptyLog">Nothing logged yet. Tap <strong>Add</strong> below.</p>
+      <div id="meals"></div>
+      <p class="empty" id="emptyLog">Nothing logged yet. Tap <strong>+ Add</strong> on a meal, or copy a day you've already logged.</p>
+      <button class="btn ghost wide" id="copyDayBtn">Copy from another day</button>
     </section>
 
     <!-- ADD -->
     <section class="view" id="view-add" hidden>
       <p class="adding-to" id="addingTo" hidden></p>
+
+      <div class="seg wide" id="mealSeg" role="radiogroup" aria-label="Meal">
+        <button class="seg-btn" data-meal="Breakfast" role="radio">Breakfast</button>
+        <button class="seg-btn" data-meal="Lunch" role="radio">Lunch</button>
+        <button class="seg-btn" data-meal="Dinner" role="radio">Dinner</button>
+        <button class="seg-btn" data-meal="Snacks" role="radio">Snacks</button>
+      </div>
+
+      <div class="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input type="search" id="foodSearch" placeholder="Search your foods, history &amp; USDA" autocomplete="off" enterkeyhint="search" />
+        <button class="search-clear" id="searchClear" aria-label="Clear search" hidden>×</button>
+      </div>
+
+      <div id="addResults" hidden>
+        <h2 class="section-title" id="localTitle">Your foods &amp; history</h2>
+        <ul class="list tap" id="localResults"></ul>
+        <h2 class="section-title">USDA database <small>(per 100 g)</small></h2>
+        <p class="empty" id="usdaStatus" hidden></p>
+        <ul class="list tap" id="usdaResults"></ul>
+        <button class="btn ghost wide" id="manualBtn2">+ Not found? Enter it manually</button>
+      </div>
+
+      <div id="addBrowse">
 
       <label class="card scan-card" for="scanInput">
         <span class="scan-icon" aria-hidden="true">
@@ -71,6 +95,10 @@
       </label>
       <input type="file" id="scanInput" accept="image/*" capture="environment" hidden />
 
+      <h2 class="section-title" style="margin-top:4px" id="recentTitle">Recent</h2>
+      <ul class="list tap" id="recentList"></ul>
+
+      <div style="height:14px"></div>
       <div class="card beef">
         <div class="card-head">
           <h3>Ground beef</h3>
@@ -96,14 +124,15 @@
         <button class="btn primary" id="beefLog">Log ground beef</button>
       </div>
 
+      <h2 class="section-title">My foods</h2>
+      <ul class="list tap" id="myFoodList"></ul>
+      <p class="empty" id="emptyFoods">Scanned labels and manual entries you save show up here.</p>
+
       <h2 class="section-title">Meats &amp; basics</h2>
       <ul class="list tap" id="builtinList"></ul>
 
-      <h2 class="section-title">My foods <small>(from scanned labels)</small></h2>
-      <ul class="list tap" id="myFoodList"></ul>
-      <p class="empty" id="emptyFoods">Scanned products are saved here so you only scan each one once.</p>
-
       <button class="btn ghost wide" id="manualBtn">+ Manual entry</button>
+      </div>
     </section>
 
     <!-- SETTINGS -->
@@ -136,6 +165,13 @@
       </div>
 
       <div class="card">
+        <h3>Scanner learning</h3>
+        <p class="hint" id="learnStats"></p>
+        <p class="hint">When you fix a scanned number before saving, the app remembers it: scanning the same product again fills in your corrected values, and misreads you've fixed more than once (like 8 read for 3, or a lost decimal point) are tried automatically when the calories don't add up.</p>
+        <button class="btn ghost" id="learnReset">Forget corrections</button>
+      </div>
+
+      <div class="card">
         <h3>Backup</h3>
         <div class="btn-row">
           <button class="btn ghost" id="exportBtn">Export</button>
@@ -147,7 +183,8 @@
 
       <div class="card">
         <h3>Data sources</h3>
-        <p class="hint">Meat and egg values come from USDA FoodData Central (SR Legacy), per 100 g.
+        <p class="hint">Food search uses USDA FoodData Central (SR Legacy, 7,000+ foods), built into the app so it works offline and costs nothing.
+          Meat and egg values come from the same source, per 100 g.
           Raw ground beef follows USDA's raw entries from 95/5 to 70/30, which are linear in fat %.
           Cooked ground beef interpolates USDA's pan-browned 93/7 and 70/30 entries. It's approximate
           because the amount of fat that renders out varies, so weigh beef raw when you can.</p>

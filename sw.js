@@ -1,8 +1,9 @@
 // Offline shell: cache app files, network-first so updates show up when online.
-const CACHE = 'caltrack-v2';
+const CACHE = 'caltrack-v3';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest', 'icon.svg',
   'icon-180.png', 'icon-512.png', 'js/app.js', 'js/foods.js', 'js/store.js', 'js/scan.js',
+  'js/search.js', 'js/learn.js', 'data/usda-sr.json',
 ];
 
 self.addEventListener('install', (e) => {

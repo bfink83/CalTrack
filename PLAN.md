@@ -65,22 +65,47 @@ Checks: 5% → 137 kcal/21.4 P · 15% → 215/18.6 · 20% → 254/17.2 · 30% �
 (rendered fat varies). The UI recommends weighing raw.
 
 ## 5. Data model (localStorage)
-- `caltrack.settings` → `{targets:{kcal,protein,carbs,fat}, apiKey, ocrMode}`
-- `caltrack.foods` → saved label foods `[{id,name,per100:{kcal,protein,carbs,fat}, basis}]`
-- `caltrack.log.YYYY-MM-DD` → `[{id,time,name,grams,kcal,protein,carbs,fat}]` (values pre-computed at log time)
-- Export/import JSON backup in Settings.
+- `caltrack.settings` → `{targets:{kcal,protein,carbs,fat}, apiKey, ocrMode, lastBeefFat}`
+- `caltrack.foods` → My Foods `[{id, name, basis: '100g'|'100ml'|'unit', per100, portions?: [[label, grams]], unitName?}]`.
+  `per100` holds values per the basis (per 1 unit when basis is `unit`).
+- `caltrack.log.YYYY-MM-DD` → `[{id, time, meal, name, per100, basis, unit:'g'|'ml'|'unit', grams, portion?, qty?, kcal, protein, carbs, fat}]`.
+  `grams` is the base amount (g, ml, or number of units). Entries are self-contained, so copies are independent.
+  Old entries without `meal` are placed by time of day; old quick-adds without `per100` become "1 serving".
+- `caltrack.learn` → scanner corrections `{scans:[{read, final, name, nums}], digits:{'8>3':n}, shifts:{'fat/10':n}}`.
+- Export/import JSON backup in Settings (API key never exported).
 
 ## 6. UI
-- **Today**: date switcher (‹ ›), calorie ring + three macro bars vs. targets, entry list (tap to edit grams / delete).
-- **Add**: big "Scan label" button · ground-beef card (fat-% slider + number, raw/cooked, grams, live preview) ·
-  built-in meats list · My Foods list · manual entry. Every add path ends in a grams input with live macro preview.
-- **Settings**: targets, Claude API key, scan mode, backup export/import, data-source notes.
+- **Today**: date switcher, calorie ring + macro bars, entries grouped into Breakfast / Lunch / Dinner / Snacks with
+  per-meal totals and "+ Add". On past days each meal has "Copy to today". "Copy from another day" copies single
+  items or whole meals into the viewed day (optionally into a different meal). Tap an entry to change amount, meal,
+  or values, copy it to today, or delete it.
+- **Add**: meal picker · search box (My Foods + everything logged before + built-ins, then the bundled USDA list) ·
+  Scan label · Recent · ground-beef card · My Foods · Meats & basics · Manual entry.
+  Amounts can be grams/ml or a portion ("2 × medium apple, 364 g") or units for per-unit foods.
+- **Manual entry**: values per 100 g, 100 ml, or 1 whole unit; optional unit name/weight; optional save to My Foods.
+- **Settings**: targets, Claude API key, scan mode, scanner learning (stats + forget), backup, data sources.
+
+## 6b. Food search (free, offline)
+`data/usda-sr.json` is the whole USDA SR Legacy database (7,283 foods after dropping baby/branded/QC categories;
+kcal/protein/carbs/fat per 100 g + household portions), built by `tools/build_usda.py` from the official CSV
+download. 863 KB (≈170 KB gzipped), fetched on first search and cached by the service worker. The live FDC API
+was not used: it needs a key, DEMO_KEY allows ~10–30 requests/hour, and it was returning 502s when tested.
+
+## 6c. Learning from corrections
+Not reinforcement learning or model training: Tesseract can't be retrained in the browser. Instead, each saved scan
+stores what was read vs. what the user saved. Next scan: (1) same product, by ≥3 matching values or by the set of
+numbers in the label's number column, → fill in the saved values (with "Use what was read instead"); (2) if the
+calories don't add up, try digit swaps / decimal shifts the user has corrected at least twice.
 
 ## 7. Verification (done)
 - Beef model vs. USDA raw 95/5…70/30: within 1 kcal and 0.1 g protein at every point.
 - Offline OCR on a rendered Hebrew label: 105 kcal / 11 P / 3.5 C / 5 F (correct per-100 g column, not per-serving).
 - Offline OCR on a real Tnuva milk photo (new-format row order, Arabic column, tilt): 60 / 3.3 / 4.95 / 3, on first read and on Retry.
 - Puppeteer at 390×844: scan → review → log → My Foods → Today totals; beef/built-in/manual logging; no console errors.
+- Features (puppeteer 390×844): USDA search "apple" → 2 × medium = 364 g / 189 kcal; manual per-unit bar ×2 saved
+  to My Foods; history search finds yesterday's rice with last amount; copy yesterday's lunch into Dinner and edit a
+  copy without changing the original; legacy entry edit; learning: second scan of a corrected label refills the
+  corrected values; repeated 8→3 fix applied when calories don't add up. No console errors.
 - Claude path: SDK loads from CDN in the browser, bad key shows "Claude rejected the API key" and offers offline/manual.
 
 ## 8. Run / deploy
