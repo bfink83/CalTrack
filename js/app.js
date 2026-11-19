@@ -253,7 +253,7 @@ function renderAdd() {
   $('#foodSearch').value = addQuery;
   renderSearch();
 
-  const recent = historyFoods(8);
+  const recent = historyFoods(20);
   fillFoodList($('#recentList'), recent);
   $('#recentFold').hidden = !recent.length;
   $('#recentCount').textContent = recent.length ? `(${recent.length})` : '';
