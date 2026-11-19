@@ -95,13 +95,17 @@
       </label>
       <input type="file" id="scanInput" accept="image/*" capture="environment" hidden />
 
-      <h2 class="section-title" style="margin-top:4px" id="recentTitle">Recent</h2>
-      <ul class="list tap" id="recentList"></ul>
+      <button class="btn ghost wide manual-btn" id="manualBtn">+ Manual entry</button>
 
-      <div style="height:14px"></div>
-      <div class="card beef">
+      <details class="fold" data-fold="recent" id="recentFold" open>
+        <summary class="section-title">Recent <small class="fold-count" id="recentCount"></small><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+        <ul class="list tap" id="recentList"></ul>
+      </details>
+
+      <details class="fold" data-fold="beef" open>
+        <summary class="section-title">Ground beef<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+        <div class="card beef">
         <div class="card-head">
-          <h3>Ground beef</h3>
           <div class="seg" role="radiogroup" aria-label="Raw or cooked">
             <button class="seg-btn active" data-state="raw" role="radio" aria-checked="true">Raw</button>
             <button class="seg-btn" data-state="cooked" role="radio" aria-checked="false">Cooked</button>
@@ -122,16 +126,19 @@
         <div class="preview" id="beefPreview"></div>
         <p class="hint" id="beefHint"></p>
         <button class="btn primary" id="beefLog">Log ground beef</button>
-      </div>
+        </div>
+      </details>
 
-      <h2 class="section-title">My foods</h2>
-      <ul class="list tap" id="myFoodList"></ul>
-      <p class="empty" id="emptyFoods">Scanned labels and manual entries you save show up here.</p>
+      <details class="fold" data-fold="mine" open>
+        <summary class="section-title">My foods <small class="fold-count" id="mineCount"></small><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+        <ul class="list tap" id="myFoodList"></ul>
+        <p class="empty" id="emptyFoods">Scanned labels and manual entries you save show up here.</p>
+      </details>
 
-      <h2 class="section-title">Meats &amp; basics</h2>
-      <ul class="list tap" id="builtinList"></ul>
-
-      <button class="btn ghost wide" id="manualBtn">+ Manual entry</button>
+      <details class="fold" data-fold="basics" open>
+        <summary class="section-title">Meats &amp; basics <small class="fold-count" id="basicsCount"></small><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+        <ul class="list tap" id="builtinList"></ul>
+      </details>
       </div>
     </section>
 

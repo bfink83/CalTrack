@@ -253,13 +253,35 @@ function renderAdd() {
   $('#foodSearch').value = addQuery;
   renderSearch();
 
-  fillFoodList($('#recentList'), historyFoods(8));
-  $('#recentTitle').hidden = !$('#recentList').children.length;
+  const recent = historyFoods(8);
+  fillFoodList($('#recentList'), recent);
+  $('#recentFold').hidden = !recent.length;
+  $('#recentCount').textContent = recent.length ? `(${recent.length})` : '';
   const mine = myFoods();
   fillFoodList($('#myFoodList'), mine);
   $('#emptyFoods').hidden = mine.length > 0;
-  fillFoodList($('#builtinList'), builtinFoods());
+  $('#mineCount').textContent = mine.length ? `(${mine.length})` : '';
+  const basics = builtinFoods();
+  fillFoodList($('#builtinList'), basics);
+  $('#basicsCount').textContent = `(${basics.length})`;
   renderBeef();
+}
+
+// Collapsible sections on Add; which ones are folded is remembered on this device.
+{
+  let folded = {};
+  try {
+    folded = JSON.parse(localStorage.getItem('caltrack.ui.folded') || '{}');
+  } catch { /* storage unavailable */ }
+  $$('details.fold').forEach((d) => {
+    if (folded[d.dataset.fold]) d.open = false;
+    d.addEventListener('toggle', () => {
+      folded[d.dataset.fold] = !d.open;
+      try {
+        localStorage.setItem('caltrack.ui.folded', JSON.stringify(folded));
+      } catch { /* ignore */ }
+    });
+  });
 }
 
 $$('#mealSeg .seg-btn').forEach((b) =>
