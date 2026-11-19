@@ -395,6 +395,7 @@ function closeSheet() {
 // Dismissing a sheet during a scan cancels the scan too.
 const dismissSheet = () => (scan ? endScan() : closeSheet());
 $('#sheetBackdrop').addEventListener('click', () => dismissSheet());
+$('#sheetClose').addEventListener('click', () => dismissSheet());
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('#sheet').hidden) dismissSheet();
 });
@@ -586,7 +587,9 @@ function foodEditor({ food = null, entryId = null } = {}) {
     <div class="preview" id="mPreview"></div>
     <label class="check"><input type="checkbox" id="mSave" /> Save to My Foods for next time</label>`}
     <button class="btn primary" id="mOk">${editingFood || editingEntry ? 'Save' : 'Log it'}</button>
-    ${editingFood || editingEntry ? '' : '<button class="btn ghost wide" id="mSaveOnly" style="margin-top:10px">Save to My Foods without logging</button>'}`);
+    ${editingFood || editingEntry ? '' : '<button class="btn ghost wide" id="mSaveOnly" style="margin-top:10px">Save to My Foods without logging</button>'}
+    <button class="btn ghost wide" id="mCancel" style="margin-top:10px">Cancel</button>`);
+  $('#mCancel', root).addEventListener('click', closeSheet);
   const basisSel = $('#mBasis', root);
   basisSel.value = f.basis || '100g';
 

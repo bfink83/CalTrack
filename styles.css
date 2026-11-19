@@ -261,3 +261,6 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 2px 0 10
 /* copy sheet */
 .li-add { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); font-weight: 700; flex: none; }
 .list li.copied { opacity: .6; }
+
+/* close button on every sheet (stays visible while the sheet scrolls) */
+.sheet-close { position: sticky; top: 0; float: right; margin: -8px -6px 0 0; width: 40px; height: 40px; border: 0; border-radius: 50%; background: var(--bg); color: var(--muted); font-size: 24px; line-height: 1; cursor: pointer; z-index: 3; }
