@@ -146,12 +146,24 @@
     <section class="view" id="view-settings" hidden>
       <div class="card">
         <h3>Daily targets</h3>
-        <div class="field-grid">
-          <label class="field"><span>Calories</span><input type="number" inputmode="numeric" id="tKcal" /></label>
-          <label class="field"><span>Protein g</span><input type="number" inputmode="numeric" id="tProtein" /></label>
-          <label class="field"><span>Carbs g</span><input type="number" inputmode="numeric" id="tCarbs" /></label>
-          <label class="field"><span>Fat g</span><input type="number" inputmode="numeric" id="tFat" /></label>
+        <label class="field"><span>Calories</span><input type="number" inputmode="numeric" id="tKcal" /></label>
+        <div class="split-bar" id="splitBar" aria-hidden="true">
+          <i data-m="protein"></i><i data-m="carbs"></i><i data-m="fat"></i>
         </div>
+        <div class="macro-slider" data-m="protein">
+          <div class="ms-head"><span>Protein</span><span class="ms-val"><b></b> g <small></small></span></div>
+          <input type="range" min="0" max="100" step="1" aria-label="Protein share of calories" />
+        </div>
+        <div class="macro-slider" data-m="carbs">
+          <div class="ms-head"><span>Carbs</span><span class="ms-val"><b></b> g <small></small></span></div>
+          <input type="range" min="0" max="100" step="1" aria-label="Carbs share of calories" />
+        </div>
+        <div class="macro-slider" data-m="fat">
+          <div class="ms-head"><span>Fat</span><span class="ms-val"><b></b> g <small></small></span></div>
+          <input type="range" min="0" max="100" step="1" aria-label="Fat share of calories" />
+        </div>
+        <p class="hint" id="splitSum"></p>
+        <p class="hint">Sliders set each macro's share of your calories and always total 100%. Moving one shifts the other two. Protein and carbs count 4 kcal per gram, fat 9.</p>
       </div>
 
       <div class="card">

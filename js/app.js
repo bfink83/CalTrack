@@ -24,6 +24,16 @@ const mealOf = (e) => (MEALS.includes(e.meal) ? e.meal : mealForTime(e.time || D
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Hebrew row names as printed on Israeli labels, shown next to the macro boxes.
+const HE = { kcal: 'קלוריות', protein: 'חלבונים', carbs: 'פחמימות', fat: 'שומנים' };
+const heLbl = (en, k, id = '') => `<span class="lbl"><span${id ? ` id="${id}"` : ''}>${en}</span><bdi lang="he" dir="rtl">${HE[k]}</bdi></span>`;
+const HE_GUIDE = `<details class="he-guide"><summary>Reading a Hebrew label <bdi lang="he" dir="rtl">ערכים תזונתיים</bdi></summary><dl>
+  <dt>Column</dt><dd><bdi lang="he" dir="rtl">ל-100 גרם</bdi> / <bdi lang="he" dir="rtl">ל-100 מ״ל</bdi>, not <bdi lang="he" dir="rtl">למנה</bdi> (per serving)</dd>
+  <dt>Calories</dt><dd><bdi lang="he" dir="rtl">אנרגיה (קלוריות)</bdi>, not <bdi lang="he" dir="rtl">קילוג׳ול</bdi> (kJ)</dd>
+  <dt>Protein</dt><dd><bdi lang="he" dir="rtl">חלבונים</bdi></dd>
+  <dt>Carbs</dt><dd><bdi lang="he" dir="rtl">פחמימות</bdi> / <bdi lang="he" dir="rtl">סך הפחמימות</bdi>, not <bdi lang="he" dir="rtl">מתוכן סוכרים</bdi></dd>
+  <dt>Fat</dt><dd><bdi lang="he" dir="rtl">שומנים</bdi> / <bdi lang="he" dir="rtl">סך השומנים</bdi>, not the <bdi lang="he" dir="rtl">מתוכם</bdi> rows below it</dd>
+</dl></details>`;
 const num = (v) => {
   const n = parseFloat(String(v).replace(',', '.'));
   return Number.isFinite(n) && n >= 0 ? n : 0;
@@ -595,11 +605,12 @@ function foodEditor({ food = null, entryId = null } = {}) {
       <label class="field" id="mWeightF"><span>1 unit weighs (g)</span><input type="number" inputmode="decimal" id="mWeight" value="${esc(unitWeight)}" placeholder="optional" /></label>
     </div>
     <div class="field-grid">
-      <label class="field"><span id="mKcalL">Calories</span><input type="number" inputmode="decimal" id="mKcal" value="${v(f.per100.kcal)}" /></label>
-      <label class="field"><span>Protein g</span><input type="number" inputmode="decimal" id="mP" value="${v(f.per100.protein)}" /></label>
-      <label class="field"><span>Carbs g</span><input type="number" inputmode="decimal" id="mC" value="${v(f.per100.carbs)}" /></label>
-      <label class="field"><span>Fat g</span><input type="number" inputmode="decimal" id="mF" value="${v(f.per100.fat)}" /></label>
+      <label class="field">${heLbl('Calories', 'kcal', 'mKcalL')}<input type="number" inputmode="decimal" id="mKcal" value="${v(f.per100.kcal)}" /></label>
+      <label class="field">${heLbl('Protein g', 'protein')}<input type="number" inputmode="decimal" id="mP" value="${v(f.per100.protein)}" /></label>
+      <label class="field">${heLbl('Carbs g', 'carbs')}<input type="number" inputmode="decimal" id="mC" value="${v(f.per100.carbs)}" /></label>
+      <label class="field">${heLbl('Fat g', 'fat')}<input type="number" inputmode="decimal" id="mF" value="${v(f.per100.fat)}" /></label>
     </div>
+    ${HE_GUIDE}
     <p class="warn" id="mWarn" hidden></p>
     ${editingFood || editingEntry ? '' : `
     <div class="amount-row">
@@ -642,7 +653,7 @@ function foodEditor({ food = null, entryId = null } = {}) {
     const isUnit = basis === 'unit';
     $('#mWeightF', root).hidden = isUnit;
     $('#mUnitOpt', root).textContent = isUnit ? '' : '(optional)';
-    $('#mKcalL', root).textContent = isUnit ? 'Calories (per unit)' : `Calories (per 100 ${basis === '100ml' ? 'ml' : 'g'})`;
+    $('#mKcalL', root).textContent = isUnit ? 'kcal / unit' : 'Calories';
     const food = read();
     const w = energyCheck(food.per100);
     $('#mWarn', root).hidden = !w;
@@ -1069,16 +1080,17 @@ function reviewSheet({ prefill, photo, fromScan = false }) {
     <label class="field"><span>Values are per</span>
       <select id="rBasis"><option value="100g">100 g</option><option value="100ml">100 ml</option></select></label>
     <div class="field-grid">
-      <label class="field"><span>Calories</span><input type="number" inputmode="decimal" id="rKcal" value="${p.kcal ?? ''}" /></label>
-      <label class="field"><span>Protein g</span><input type="number" inputmode="decimal" id="rP" value="${p.protein ?? ''}" /></label>
-      <label class="field"><span>Carbs g</span><input type="number" inputmode="decimal" id="rC" value="${p.carbs ?? ''}" /></label>
-      <label class="field"><span>Fat g</span><input type="number" inputmode="decimal" id="rF" value="${p.fat ?? ''}" /></label>
+      <label class="field">${heLbl('Calories', 'kcal')}<input type="number" inputmode="decimal" id="rKcal" value="${p.kcal ?? ''}" /></label>
+      <label class="field">${heLbl('Protein g', 'protein')}<input type="number" inputmode="decimal" id="rP" value="${p.protein ?? ''}" /></label>
+      <label class="field">${heLbl('Carbs g', 'carbs')}<input type="number" inputmode="decimal" id="rC" value="${p.carbs ?? ''}" /></label>
+      <label class="field">${heLbl('Fat g', 'fat')}<input type="number" inputmode="decimal" id="rF" value="${p.fat ?? ''}" /></label>
     </div>
     ${prefill.labelNumbers?.length ? `<div class="numpick" id="rNums">
       <span>Numbers on the label, top to bottom. Tap a box above, then its number:</span>
       <div class="chips">${prefill.labelNumbers.map((n) => `<button class="chip" type="button" data-v="${n}">${n}</button>`).join('')}</div>
     </div>` : ''}
     <p class="warn" id="rWarn" hidden></p>
+    ${HE_GUIDE}
     <label class="check"><input type="checkbox" id="rSave" checked /> Save to My Foods</label>
     <label class="field"><span id="rAmtLabel">Amount eaten (g)</span>
       <input type="number" inputmode="decimal" id="rGrams" placeholder="0" /></label>
@@ -1183,9 +1195,76 @@ function reviewSheet({ prefill, photo, fromScan = false }) {
 }
 
 // ---------- settings --------------------------------------------------------
-const tInputs = { kcal: '#tKcal', protein: '#tProtein', carbs: '#tCarbs', fat: '#tFat' };
+// Macro targets are a % split of the calorie target (always totals 100), so the
+// gram targets always add back up to the calories.
+const MACROS = ['protein', 'carbs', 'fat'];
+const KCAL_PER_G = { protein: 4, carbs: 4, fat: 9 };
+
+function currentSplit() {
+  const t = settings.targets;
+  const sp = t.split;
+  if (sp && MACROS.every((m) => Number.isFinite(sp[m])) && MACROS.reduce((a, m) => a + sp[m], 0) === 100) return { ...sp };
+  // Older saves only have grams: take their calorie ratio.
+  const kc = MACROS.map((m) => (t[m] || 0) * KCAL_PER_G[m]);
+  const sum = kc.reduce((a, b) => a + b, 0);
+  if (!sum) return { protein: 30, carbs: 40, fat: 30 };
+  const p = Math.round((kc[0] / sum) * 100);
+  const c = Math.round((kc[1] / sum) * 100);
+  return { protein: p, carbs: c, fat: 100 - p - c };
+}
+
+/** Grams from calories + split. Fat takes the rounding remainder so the total lands within a few kcal. */
+function gramsFor(kcal, split) {
+  const protein = Math.round((kcal * split.protein) / 100 / 4);
+  const carbs = Math.round((kcal * split.carbs) / 100 / 4);
+  const fat = Math.max(0, Math.round((kcal - protein * 4 - carbs * 4) / 9));
+  return { protein, carbs, fat: split.fat ? fat : 0 };
+}
+
+function applyTargets(kcal, split) {
+  settings.targets = { kcal, split, ...gramsFor(kcal, split) };
+  store.saveSettings(settings);
+  renderTargets();
+  renderToday();
+}
+
+/** Set one macro's %, and spread the change over the other two in proportion to their current shares. */
+function rebalance(split, m, v) {
+  const others = MACROS.filter((x) => x !== m);
+  const rest = 100 - v;
+  const cur = others.reduce((a, x) => a + split[x], 0);
+  const out = { ...split, [m]: v };
+  const first = cur ? Math.round((rest * split[others[0]]) / cur) : Math.round(rest / 2);
+  out[others[0]] = first;
+  out[others[1]] = rest - first;
+  return out;
+}
+
+function renderTargets() {
+  const { kcal } = settings.targets;
+  const split = currentSplit();
+  const g = gramsFor(kcal, split);
+  if (document.activeElement !== $('#tKcal')) $('#tKcal').value = kcal;
+  for (const m of MACROS) {
+    const row = $(`.macro-slider[data-m="${m}"]`);
+    const range = $('input', row);
+    if (document.activeElement !== range) range.value = split[m];
+    row.style.setProperty('--fill', split[m] + '%');
+    $('b', row).textContent = g[m];
+    $('small', row).textContent = `${split[m]}% · ${(g[m] * KCAL_PER_G[m]).toLocaleString()} kcal`;
+    $(`#splitBar i[data-m="${m}"]`).style.flexGrow = split[m];
+  }
+  const total = g.protein * 4 + g.carbs * 4 + g.fat * 9;
+  $('#splitSum').textContent = `${g.protein}×4 + ${g.carbs}×4 + ${g.fat}×9 = ${total.toLocaleString()} kcal (target ${kcal.toLocaleString()})`;
+}
+
 function renderSettings() {
-  for (const [k, sel] of Object.entries(tInputs)) $(sel).value = settings.targets[k];
+  // Bring older saved targets in line so the grams match the calories.
+  const t = settings.targets;
+  const split = currentSplit();
+  const g = gramsFor(t.kcal, split);
+  if (!t.split || MACROS.some((m) => t[m] !== g[m])) applyTargets(t.kcal, split);
+  else renderTargets();
   $('#apiKey').value = settings.apiKey;
   $('#ocrMode').value = settings.ocrMode;
   const s = learnStats();
@@ -1193,11 +1272,17 @@ function renderSettings() {
     ? `Remembered ${s.scans} scan${s.scans === 1 ? '' : 's'} (${s.corrected} corrected by you)${s.patterns ? `, ${s.patterns} repeated misread pattern${s.patterns === 1 ? '' : 's'} learned` : ''}.`
     : 'Nothing learned yet. Scan a label and fix any wrong numbers before saving.';
 }
-for (const [k, sel] of Object.entries(tInputs)) {
-  $(sel).addEventListener('change', (e) => {
-    settings.targets[k] = Math.round(num(e.target.value));
-    store.saveSettings(settings);
-    renderToday();
+$('#tKcal').addEventListener('input', (e) => {
+  const kcal = Math.round(num(e.target.value));
+  if (kcal > 0) applyTargets(kcal, currentSplit());
+});
+$('#tKcal').addEventListener('change', () => renderTargets());
+for (const m of MACROS) {
+  $(`.macro-slider[data-m="${m}"] input`).addEventListener('input', (e) => {
+    const next = rebalance(currentSplit(), m, Math.round(num(e.target.value)));
+    applyTargets(settings.targets.kcal, next);
+    // Keep the other sliders in step while this one is being dragged.
+    for (const x of MACROS) if (x !== m) $(`.macro-slider[data-m="${x}"] input`).value = next[x];
   });
 }
 $('#apiKey').addEventListener('change', (e) => {

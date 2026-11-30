@@ -129,13 +129,30 @@ main { max-width: 560px; margin: 0 auto; padding: 4px 16px 24px; }
 
 .field { display: block; margin-bottom: 10px; }
 .field > span { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
-.field input, .field select {
-  width: 100%; padding: 12px; border-radius: 12px; border: 1px solid var(--line);
-  background: var(--bg); font-size: 17px; /* ≥16px stops iOS zoom */
+/* Labels stay on one line so side-by-side boxes line up. */
+.field > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.field > span.lbl { display: flex; align-items: baseline; gap: 8px; }
+.field > span.lbl > span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.field > span.lbl bdi { margin-left: auto; flex: none; font-size: 14px; font-weight: 600; color: var(--text); opacity: .8; }
+/* iOS Safari gives native selects and date inputs their own height and intrinsic
+   width (which spills out of grid cells). Strip native styling so every box is the same size. */
+.field input:not([type="checkbox"]):not([type="range"]), .field select {
+  display: block; width: 100%; min-width: 0; height: 48px; margin: 0;
+  padding: 0 12px; border-radius: 12px; border: 1px solid var(--line);
+  background-color: var(--bg); font-size: 17px; /* ≥16px stops iOS zoom */
+  line-height: normal; -webkit-appearance: none; appearance: none;
 }
+.field select {
+  padding-right: 36px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2366716c' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 12px center; background-size: 18px;
+}
+.field input[type="date"] { text-align: left; }
+.field input[type="date"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
 .field input:focus, .field select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-.field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.field-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.field-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 10px; }
+.field-row > *, .field-grid > *, .amount-row > * { min-width: 0; }
 input[type="range"] { width: 100%; accent-color: var(--accent); margin: 2px 0 10px; }
 
 .per100 { font-size: 13px; color: var(--muted); margin-bottom: 8px; font-variant-numeric: tabular-nums; }
@@ -254,8 +271,8 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 2px 0 10
 #addResults .section-title:first-child { margin-top: 4px; }
 
 /* amount sheet */
-.amount-row { display: grid; grid-template-columns: 1fr 2fr; gap: 10px; }
-.unit-tag b { display: block; padding: 12px 4px; font-weight: 600; }
+.amount-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 10px; }
+.unit-tag b { display: flex; align-items: center; height: 48px; padding: 0 4px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chip.on { background: var(--accent-soft); border-color: var(--accent); }
 
 /* copy sheet */
@@ -274,3 +291,49 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 2px 0 10
 .fold:not([open]) > summary .chev { transform: rotate(-90deg); }
 .fold .card { margin-bottom: 0; }
 .manual-btn { margin: 0 0 4px; }
+
+/* macro targets */
+.split-bar { display: flex; height: 12px; border-radius: 99px; overflow: hidden; gap: 2px; margin: 6px 0 14px; background: var(--line); }
+.split-bar i { flex: 1 1 0; min-width: 0; transition: flex-grow .15s; }
+.split-bar i[data-m="protein"] { background: var(--protein); }
+.split-bar i[data-m="carbs"] { background: var(--carbs); }
+.split-bar i[data-m="fat"] { background: var(--fat); }
+.macro-slider { margin-bottom: 4px; }
+.ms-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 15px; }
+.ms-head > span:first-child::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 7px; vertical-align: 1px; }
+.macro-slider[data-m="protein"] .ms-head > span:first-child::before { background: var(--protein); }
+.macro-slider[data-m="carbs"] .ms-head > span:first-child::before { background: var(--carbs); }
+.macro-slider[data-m="fat"] .ms-head > span:first-child::before { background: var(--fat); }
+.ms-val { font-variant-numeric: tabular-nums; }
+.ms-val b { font-size: 17px; }
+.ms-val small { color: var(--muted); margin-left: 4px; }
+/* Custom slider: same look on iOS Safari (which ignores accent-color on ranges) and elsewhere. */
+.macro-slider { --c: var(--accent); --fill: 0%; }
+.macro-slider[data-m="protein"] { --c: var(--protein); }
+.macro-slider[data-m="carbs"] { --c: var(--carbs); }
+.macro-slider[data-m="fat"] { --c: var(--fat); }
+.macro-slider input[type="range"] {
+  -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 36px; margin: 0 0 2px;
+  background: transparent; touch-action: pan-y;
+}
+.macro-slider input[type="range"]::-webkit-slider-runnable-track {
+  height: 8px; border-radius: 99px;
+  background: linear-gradient(to right, var(--c) var(--fill), var(--line) var(--fill));
+}
+.macro-slider input[type="range"]::-moz-range-track { height: 8px; border-radius: 99px; background: var(--line); }
+.macro-slider input[type="range"]::-moz-range-progress { height: 8px; border-radius: 99px; background: var(--c); }
+.macro-slider input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 28px; height: 28px; margin-top: -10px; border-radius: 50%;
+  background: #fff; border: 3px solid var(--c); box-shadow: 0 1px 4px rgba(0,0,0,.3);
+}
+.macro-slider input[type="range"]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 3px solid var(--c); }
+.macro-slider input[type="range"]:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; border-radius: 8px; }
+#splitSum { font-variant-numeric: tabular-nums; margin-top: 6px; }
+
+/* Hebrew label guide */
+.he-guide { background: var(--bg); border-radius: 12px; padding: 0 12px; margin: 0 0 12px; font-size: 14px; }
+.he-guide summary { cursor: pointer; padding: 10px 0; color: var(--accent); font-weight: 600; }
+.he-guide dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0 0 12px; }
+.he-guide dt { color: var(--muted); }
+.he-guide dd { margin: 0; }
+.he-guide bdi { font-weight: 600; }
