@@ -33,4 +33,4 @@ See `PLAN.md` for the design and data sources.
 In Settings, set daily calories, then use the three sliders to split them between protein, carbs and fat. The split always totals 100%, so the gram targets add up to the calorie target (protein and carbs count 4 kcal/g, fat 9).
 
 ## Hebrew label words
-The macro boxes on manual entry and scan review show the Hebrew row name to look for: קלוריות (calories), חלבונים (protein), פחמימות (total carbs), שומנים (total fat). Expand **Reading a Hebrew label** in those sheets for which column and rows to use.
+The macro boxes on manual entry and scan review show the Hebrew row name in parentheses: Calories (אנרגיה), Protein (חלבונים), Carbs (סך הפחמימות), Fat (סך השומנים).

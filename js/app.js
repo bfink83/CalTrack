@@ -25,15 +25,8 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Hebrew row names as printed on Israeli labels, shown next to the macro boxes.
-const HE = { kcal: 'קלוריות', protein: 'חלבונים', carbs: 'פחמימות', fat: 'שומנים' };
-const heLbl = (en, k, id = '') => `<span class="lbl"><span${id ? ` id="${id}"` : ''}>${en}</span><bdi lang="he" dir="rtl">${HE[k]}</bdi></span>`;
-const HE_GUIDE = `<details class="he-guide"><summary>Reading a Hebrew label <bdi lang="he" dir="rtl">ערכים תזונתיים</bdi></summary><dl>
-  <dt>Column</dt><dd><bdi lang="he" dir="rtl">ל-100 גרם</bdi> / <bdi lang="he" dir="rtl">ל-100 מ״ל</bdi>, not <bdi lang="he" dir="rtl">למנה</bdi> (per serving)</dd>
-  <dt>Calories</dt><dd><bdi lang="he" dir="rtl">אנרגיה (קלוריות)</bdi>, not <bdi lang="he" dir="rtl">קילוג׳ול</bdi> (kJ)</dd>
-  <dt>Protein</dt><dd><bdi lang="he" dir="rtl">חלבונים</bdi></dd>
-  <dt>Carbs</dt><dd><bdi lang="he" dir="rtl">פחמימות</bdi> / <bdi lang="he" dir="rtl">סך הפחמימות</bdi>, not <bdi lang="he" dir="rtl">מתוכן סוכרים</bdi></dd>
-  <dt>Fat</dt><dd><bdi lang="he" dir="rtl">שומנים</bdi> / <bdi lang="he" dir="rtl">סך השומנים</bdi>, not the <bdi lang="he" dir="rtl">מתוכם</bdi> rows below it</dd>
-</dl></details>`;
+const HE = { kcal: 'אנרגיה', protein: 'חלבונים', carbs: 'סך הפחמימות', fat: 'סך השומנים' };
+const heLbl = (en, k, id = '') => `<span class="lbl"><span${id ? ` id="${id}"` : ''}>${en}</span> (<bdi lang="he" dir="rtl">${HE[k]}</bdi>)</span>`;
 const num = (v) => {
   const n = parseFloat(String(v).replace(',', '.'));
   return Number.isFinite(n) && n >= 0 ? n : 0;
@@ -610,7 +603,6 @@ function foodEditor({ food = null, entryId = null } = {}) {
       <label class="field">${heLbl('Carbs g', 'carbs')}<input type="number" inputmode="decimal" id="mC" value="${v(f.per100.carbs)}" /></label>
       <label class="field">${heLbl('Fat g', 'fat')}<input type="number" inputmode="decimal" id="mF" value="${v(f.per100.fat)}" /></label>
     </div>
-    ${HE_GUIDE}
     <p class="warn" id="mWarn" hidden></p>
     ${editingFood || editingEntry ? '' : `
     <div class="amount-row">
@@ -1090,7 +1082,6 @@ function reviewSheet({ prefill, photo, fromScan = false }) {
       <div class="chips">${prefill.labelNumbers.map((n) => `<button class="chip" type="button" data-v="${n}">${n}</button>`).join('')}</div>
     </div>` : ''}
     <p class="warn" id="rWarn" hidden></p>
-    ${HE_GUIDE}
     <label class="check"><input type="checkbox" id="rSave" checked /> Save to My Foods</label>
     <label class="field"><span id="rAmtLabel">Amount eaten (g)</span>
       <input type="number" inputmode="decimal" id="rGrams" placeholder="0" /></label>
