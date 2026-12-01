@@ -26,6 +26,7 @@ export const DEFAULT_SETTINGS = {
   ocrMode: 'auto', // auto | claude | offline
   lastBeefFat: 15,
   weightUnit: 'kg', // kg | lb
+  weightRange: '30', // days shown in the weight trend, or 'all'
 };
 
 export function getSettings() {

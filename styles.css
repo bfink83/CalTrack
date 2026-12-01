@@ -348,3 +348,6 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 2px 0 10
 .w-spark circle.now { fill: var(--card); stroke: var(--accent); stroke-width: 2; }
 .w-foot { margin: 8px 0 0; font-variant-numeric: tabular-nums; }
 .w-foot:empty { display: none; }
+.w-range { display: flex; gap: 4px; margin-top: 10px; }
+.w-range .chip { flex: 1; min-width: 0; padding: 6px 0; min-height: 34px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.w-range .chip.on { color: var(--text); }

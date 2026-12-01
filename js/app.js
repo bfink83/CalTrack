@@ -114,6 +114,19 @@ const LB = 0.45359237;
 const toUnit = (kg) => (settings.weightUnit === 'lb' ? kg / LB : kg);
 const fromUnit = (v) => (settings.weightUnit === 'lb' ? v * LB : v);
 const wFmt = (kg) => toUnit(kg).toFixed(1);
+const W_RANGES = [
+  { id: '7', days: 7, long: 'Last 7 days' },
+  { id: '14', days: 14, long: 'Last 14 days' },
+  { id: '30', days: 30, long: 'Last 30 days' },
+  { id: '90', days: 90, long: 'Last 90 days' },
+  { id: '180', days: 182, long: 'Last 6 months' },
+  { id: '365', days: 365, long: 'Last year' },
+  { id: 'all', days: 0, long: 'All time' },
+];
+const shortDate = (key) => {
+  const [yy, mm, dd] = key.split('-').map(Number);
+  return new Date(yy, mm - 1, dd).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: yy === new Date().getFullYear() ? undefined : 'numeric' });
+};
 
 function renderWeight() {
   const unit = settings.weightUnit === 'lb' ? 'lb' : 'kg';
@@ -139,37 +152,56 @@ function renderWeight() {
     delta.innerHTML = `<small>Last: ${wFmt(weights[prev])} ${unit}<br>${esc(dateText(prev))}</small>`;
   } else delta.innerHTML = '';
 
-  // Trend: weigh-ins in the 30 days ending on the viewed day.
+  // Trend: weigh-ins in the chosen range ending on the viewed day.
   const [y, m, d] = viewDate.split('-').map(Number);
-  const start = store.todayKey(new Date(y, m - 1, d - 29));
-  const pts = dates.filter((k) => k >= start && k <= viewDate);
+  const dayNum = (k) => { const [yy, mm, dd] = k.split('-').map(Number); return Math.round(new Date(yy, mm - 1, dd).getTime() / 864e5); };
+  const range = W_RANGES.find((r) => r.id === settings.weightRange) || W_RANGES[2];
+  const past = dates.filter((k) => k <= viewDate);
+  // "All" spans from the first weigh-in; at least a week so a few points don't stretch edge to edge.
+  const span = range.days || Math.max(7, past.length ? dayNum(viewDate) - dayNum(past[0]) + 1 : 7);
+  const start = store.todayKey(new Date(y, m - 1, d - (span - 1)));
+  const pts = past.filter((k) => k >= start);
+  $$('#wRange .chip').forEach((c) => c.classList.toggle('on', c.dataset.r === range.id));
+  $('#wRange').hidden = past.length < 2;
   const spark = $('#wSpark');
   const foot = $('#wFoot');
   if (pts.length >= 2) {
-    const t0 = new Date(y, m - 1, d - 29).getTime();
+    const d0 = dayNum(start);
     const vals = pts.map((k) => toUnit(weights[k]));
     let lo = Math.min(...vals);
     let hi = Math.max(...vals);
     if (hi - lo < 1) { const mid = (hi + lo) / 2; lo = mid - 0.5; hi = mid + 0.5; }
     const xy = pts.map((k, i) => {
-      const [yy, mm, dd] = k.split('-').map(Number);
-      const x = (Math.round((new Date(yy, mm - 1, dd).getTime() - t0) / 864e5) / 29) * 292 + 4;
+      const x = ((dayNum(k) - d0) / (span - 1)) * 292 + 4;
       const yv = 58 - ((vals[i] - lo) / (hi - lo)) * 52;
       return [x.toFixed(1), yv.toFixed(1)];
     });
+    // Dots for each weigh-in on shorter ranges; on long ones just the line (plus the viewed day).
+    const dots = pts.length <= 45;
     spark.innerHTML = `<polyline points="${xy.map((p) => p.join(',')).join(' ')}" />` +
-      xy.map(([x, yv], i) => `<circle cx="${x}" cy="${yv}" r="${pts[i] === viewDate ? 4 : 2.5}"${pts[i] === viewDate ? ' class="now"' : ''} />`).join('');
+      xy.map(([x, yv], i) => (pts[i] === viewDate
+        ? `<circle cx="${x}" cy="${yv}" r="4" class="now" />`
+        : dots ? `<circle cx="${x}" cy="${yv}" r="2.5" />` : '')).join('');
     spark.removeAttribute('hidden');
+    const change = Math.round((vals[vals.length - 1] - vals[0]) * 10) / 10;
+    const changeTxt = `${change > 0 ? '+' : change < 0 ? '−' : '±'}${Math.abs(change).toFixed(1)}`;
     const wkStart = store.todayKey(new Date(y, m - 1, d - 6));
     const wk = pts.filter((k) => k >= wkStart);
     const avg = wk.length ? ` · 7-day avg ${(wk.reduce((a, k) => a + toUnit(weights[k]), 0) / wk.length).toFixed(1)}` : '';
-    foot.textContent = `30 days: ${Math.min(...vals).toFixed(1)}–${Math.max(...vals).toFixed(1)} ${unit}${avg}`;
+    foot.textContent = `${range.days ? range.long : `Since ${shortDate(pts[0])}`}: ${changeTxt} ${unit} (${Math.min(...vals).toFixed(1)}–${Math.max(...vals).toFixed(1)})${avg}`;
   } else {
     spark.setAttribute('hidden', '');
     spark.innerHTML = '';
-    foot.textContent = dates.length ? '' : 'Log your weight each day to see the trend.';
+    foot.textContent = !dates.length
+      ? 'Log your weight each day to see the trend.'
+      : past.length >= 2 ? `Fewer than 2 weigh-ins in the ${range.long.toLowerCase()}. Pick a longer range.` : '';
   }
 }
+$$('#wRange .chip').forEach((c) => c.addEventListener('click', () => {
+  settings.weightRange = c.dataset.r;
+  store.saveSettings(settings);
+  renderWeight();
+}));
 $('#wInput').addEventListener('change', (e) => {
   const v = num(e.target.value);
   store.setWeight(viewDate, v > 0 ? fromUnit(v) : 0);
