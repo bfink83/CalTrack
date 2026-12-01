@@ -109,7 +109,82 @@ function entryLi(e) {
   </li>`;
 }
 
+// ---------- weight ----------------------------------------------------------
+const LB = 0.45359237;
+const toUnit = (kg) => (settings.weightUnit === 'lb' ? kg / LB : kg);
+const fromUnit = (v) => (settings.weightUnit === 'lb' ? v * LB : v);
+const wFmt = (kg) => toUnit(kg).toFixed(1);
+
+function renderWeight() {
+  const unit = settings.weightUnit === 'lb' ? 'lb' : 'kg';
+  const weights = store.getWeights();
+  const dates = Object.keys(weights).sort();
+  const kg = weights[viewDate];
+  $$('#wUnitSeg .seg-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.unit === unit);
+    b.setAttribute('aria-checked', String(b.dataset.unit === unit));
+  });
+  $('#wUnitLabel').textContent = unit;
+  const input = $('#wInput');
+  if (document.activeElement !== input) input.value = kg ? wFmt(kg) : '';
+
+  // Change since the previous weigh-in before this day.
+  const prev = dates.filter((d) => d < viewDate).pop();
+  const delta = $('#wDelta');
+  if (kg && prev) {
+    const r = Math.round((toUnit(kg) - toUnit(weights[prev])) * 10) / 10;
+    const sign = r > 0 ? '+' : r < 0 ? '−' : '±';
+    delta.innerHTML = `<b class="${r > 0 ? 'up' : r < 0 ? 'down' : ''}">${sign}${Math.abs(r).toFixed(1)} ${unit}</b><small>since ${esc(dateText(prev))}</small>`;
+  } else if (!kg && prev) {
+    delta.innerHTML = `<small>Last: ${wFmt(weights[prev])} ${unit}<br>${esc(dateText(prev))}</small>`;
+  } else delta.innerHTML = '';
+
+  // Trend: weigh-ins in the 30 days ending on the viewed day.
+  const [y, m, d] = viewDate.split('-').map(Number);
+  const start = store.todayKey(new Date(y, m - 1, d - 29));
+  const pts = dates.filter((k) => k >= start && k <= viewDate);
+  const spark = $('#wSpark');
+  const foot = $('#wFoot');
+  if (pts.length >= 2) {
+    const t0 = new Date(y, m - 1, d - 29).getTime();
+    const vals = pts.map((k) => toUnit(weights[k]));
+    let lo = Math.min(...vals);
+    let hi = Math.max(...vals);
+    if (hi - lo < 1) { const mid = (hi + lo) / 2; lo = mid - 0.5; hi = mid + 0.5; }
+    const xy = pts.map((k, i) => {
+      const [yy, mm, dd] = k.split('-').map(Number);
+      const x = (Math.round((new Date(yy, mm - 1, dd).getTime() - t0) / 864e5) / 29) * 292 + 4;
+      const yv = 58 - ((vals[i] - lo) / (hi - lo)) * 52;
+      return [x.toFixed(1), yv.toFixed(1)];
+    });
+    spark.innerHTML = `<polyline points="${xy.map((p) => p.join(',')).join(' ')}" />` +
+      xy.map(([x, yv], i) => `<circle cx="${x}" cy="${yv}" r="${pts[i] === viewDate ? 4 : 2.5}"${pts[i] === viewDate ? ' class="now"' : ''} />`).join('');
+    spark.removeAttribute('hidden');
+    const wkStart = store.todayKey(new Date(y, m - 1, d - 6));
+    const wk = pts.filter((k) => k >= wkStart);
+    const avg = wk.length ? ` · 7-day avg ${(wk.reduce((a, k) => a + toUnit(weights[k]), 0) / wk.length).toFixed(1)}` : '';
+    foot.textContent = `30 days: ${Math.min(...vals).toFixed(1)}–${Math.max(...vals).toFixed(1)} ${unit}${avg}`;
+  } else {
+    spark.setAttribute('hidden', '');
+    spark.innerHTML = '';
+    foot.textContent = dates.length ? '' : 'Log your weight each day to see the trend.';
+  }
+}
+$('#wInput').addEventListener('change', (e) => {
+  const v = num(e.target.value);
+  store.setWeight(viewDate, v > 0 ? fromUnit(v) : 0);
+  renderWeight();
+  toast(v > 0 ? `Weight saved for ${dateText(viewDate)}` : 'Weight cleared');
+});
+$('#wInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
+$$('#wUnitSeg .seg-btn').forEach((b) => b.addEventListener('click', () => {
+  settings.weightUnit = b.dataset.unit;
+  store.saveSettings(settings);
+  renderWeight();
+}));
+
 function renderToday() {
+  renderWeight();
   $('#dateLabel').textContent = dateText(viewDate);
   $('#nextDay').disabled = viewDate >= store.todayKey();
 

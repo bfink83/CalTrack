@@ -51,6 +51,25 @@
         </div>
       </div>
 
+      <div class="card weight">
+        <div class="card-head">
+          <h3>Weight</h3>
+          <div class="seg" id="wUnitSeg" role="radiogroup" aria-label="Weight unit">
+            <button class="seg-btn" data-unit="kg" role="radio">kg</button>
+            <button class="seg-btn" data-unit="lb" role="radio">lb</button>
+          </div>
+        </div>
+        <div class="w-row">
+          <label class="w-input">
+            <input type="number" id="wInput" inputmode="decimal" step="0.1" min="0" placeholder="—" aria-label="Body weight" enterkeyhint="done" />
+            <span id="wUnitLabel">kg</span>
+          </label>
+          <div class="w-delta" id="wDelta"></div>
+        </div>
+        <svg class="w-spark" id="wSpark" viewBox="0 0 300 64" preserveAspectRatio="none" aria-hidden="true" hidden></svg>
+        <p class="hint w-foot" id="wFoot"></p>
+      </div>
+
       <div id="meals"></div>
       <p class="empty" id="emptyLog">Nothing logged yet. Tap <strong>+ Add</strong> on a meal, or copy a day you've already logged.</p>
       <button class="btn ghost wide" id="copyDayBtn">Copy from another day</button>

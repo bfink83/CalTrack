@@ -327,3 +327,24 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 2px 0 10
 .macro-slider input[type="range"]:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; border-radius: 8px; }
 #splitSum { font-variant-numeric: tabular-nums; margin-top: 6px; }
 
+
+/* weight */
+.weight .card-head { margin-bottom: 10px; }
+.w-row { display: flex; align-items: center; gap: 14px; }
+.w-input { display: flex; align-items: center; gap: 6px; flex: none; }
+.w-input input {
+  width: 112px; height: 48px; margin: 0; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line);
+  background: var(--bg); font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums;
+  -webkit-appearance: none; appearance: none;
+}
+.w-input input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.w-input span { color: var(--muted); font-size: 15px; }
+.w-delta { flex: 1; min-width: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.w-delta b { display: block; font-size: 17px; }
+.w-delta small { display: block; color: var(--muted); font-size: 13px; }
+.w-spark { display: block; width: 100%; height: 64px; margin-top: 12px; overflow: visible; }
+.w-spark polyline { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.w-spark circle { fill: var(--accent); }
+.w-spark circle.now { fill: var(--card); stroke: var(--accent); stroke-width: 2; }
+.w-foot { margin: 8px 0 0; font-variant-numeric: tabular-nums; }
+.w-foot:empty { display: none; }

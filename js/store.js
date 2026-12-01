@@ -25,6 +25,7 @@ export const DEFAULT_SETTINGS = {
   apiKey: '',
   ocrMode: 'auto', // auto | claude | offline
   lastBeefFat: 15,
+  weightUnit: 'kg', // kg | lb
 };
 
 export function getSettings() {
@@ -51,6 +52,16 @@ export function logDates() {
     for (const k of mem.keys()) if (k.startsWith('log.')) out.push(k.slice(4));
   }
   return out.sort().reverse();
+}
+
+/** Body weight log: { 'YYYY-MM-DD': kg }. Always stored in kg. */
+export function getWeights() { return get('weights', {}); }
+export function setWeight(date, kg) {
+  const w = { ...getWeights() };
+  const out = {};
+  for (const [d, v] of Object.entries(w)) if (d !== date) out[d] = v;
+  if (kg > 0) out[date] = Math.round(kg * 1000) / 1000;
+  set('weights', out);
 }
 
 export function getLearn() { return get('learn', { scans: [], digits: {}, shifts: {} }); }
