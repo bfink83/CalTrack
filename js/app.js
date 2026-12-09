@@ -139,7 +139,11 @@ function renderWeight() {
   });
   $('#wUnitLabel').textContent = unit;
   const input = $('#wInput');
-  if (document.activeElement !== input) input.value = kg ? wFmt(kg) : '';
+  const weighIn = store.getWeighIns()[viewDate];
+  // The box shows what the scale read; the body weight (minus carried items) drives everything else.
+  const scale = kg ? weighIn?.scale ?? kg : 0;
+  if (document.activeElement !== input) input.value = scale ? wFmt(scale) : '';
+  renderCarry(kg, scale, unit);
 
   // Change since the previous weigh-in before this day.
   const prev = dates.filter((d) => d < viewDate).pop();
@@ -202,11 +206,116 @@ $$('#wRange .chip').forEach((c) => c.addEventListener('click', () => {
   store.saveSettings(settings);
   renderWeight();
 }));
+// ----- carried items (phone, wallet…) deducted from the scale reading -----
+// Ticks for a day with no weigh-in yet; they reset when you change day.
+let pendingCarry = { date: null, ids: new Set() };
+function checkedCarry() {
+  const w = store.getWeighIns()[viewDate];
+  if (w && store.getWeights()[viewDate]) return new Set(w.items.map((i) => i.id));
+  if (pendingCarry.date !== viewDate) pendingCarry = { date: viewDate, ids: new Set() };
+  return pendingCarry.ids;
+}
+/** Items to list for this day: saved ones, plus any removed since that this day still counts. */
+function carryRows() {
+  const saved = store.getCarryItems();
+  const w = store.getWeighIns()[viewDate];
+  const gone = (w?.items || []).filter((i) => !saved.some((s) => s.id === i.id)).map((i) => ({ ...i, gone: true }));
+  return [...saved, ...gone];
+}
+const carriedKg = (items) => items.reduce((a, i) => a + i.kg, 0);
+
+/** Save the day from a scale reading and the ticked items. scaleKg 0 clears the day. */
+function saveWeighIn(scaleKg, ids) {
+  if (!(scaleKg > 0)) {
+    store.setWeight(viewDate, 0);
+    store.setWeighIn(viewDate, null);
+    return true;
+  }
+  const items = carryRows().filter((i) => ids.has(i.id)).map(({ id, name, kg }) => ({ id, name, kg }));
+  const net = scaleKg - carriedKg(items);
+  if (net <= 0) {
+    toast('Carried items weigh more than the scale reading');
+    return false;
+  }
+  store.setWeighIn(viewDate, items.length ? { scale: Math.round(scaleKg * 1000) / 1000, items } : null);
+  store.setWeight(viewDate, net);
+  pendingCarry = { date: viewDate, ids: new Set(ids) };
+  return true;
+}
+
+function renderCarry(kg, scale, unit) {
+  const checked = checkedCarry();
+  const rows = carryRows();
+  const on = rows.filter((i) => checked.has(i.id));
+  const off = carriedKg(on);
+  $('#wItems').innerHTML = rows.map((i) => `<li>
+    <label class="check"><input type="checkbox" data-id="${esc(i.id)}"${checked.has(i.id) ? ' checked' : ''} />
+      <span class="w-item-name">${esc(i.name)}</span></label>
+    <span class="w-item-kg">${wFmt(i.kg)} ${unit}</span>
+    ${i.gone ? '<span class="w-item-x"></span>' : `<button class="w-item-x" type="button" data-del="${esc(i.id)}" aria-label="Remove ${esc(i.name)}">×</button>`}
+  </li>`).join('');
+  $('#wCarrySum').textContent = off ? `−${wFmt(off)} ${unit}` : rows.length ? `${rows.length} item${rows.length === 1 ? '' : 's'}` : '';
+  $('#wCarrySum').classList.toggle('on', off > 0);
+  $('#wItemKg').placeholder = unit;
+  const net = $('#wNet');
+  if (kg && scale && Math.abs(scale - kg) > 0.0005) {
+    net.innerHTML = `Body weight <b>${wFmt(kg)} ${unit}</b> · scale ${wFmt(scale)} − ${wFmt(scale - kg)} carried`;
+    net.hidden = false;
+  } else if (!kg && off) {
+    net.textContent = `${wFmt(off)} ${unit} will be taken off the weight you enter.`;
+    net.hidden = false;
+  } else net.hidden = true;
+}
+
+$('#wItems').addEventListener('change', (e) => {
+  const id = e.target.dataset?.id;
+  if (!id) return;
+  const ids = new Set(checkedCarry());
+  if (e.target.checked) ids.add(id);
+  else ids.delete(id);
+  const weights = store.getWeights();
+  if (weights[viewDate]) {
+    // Already weighed in today: recompute the body weight from the same scale reading.
+    const scale = store.getWeighIns()[viewDate]?.scale ?? weights[viewDate];
+    if (!saveWeighIn(scale, ids)) e.target.checked = !e.target.checked;
+  } else pendingCarry = { date: viewDate, ids };
+  renderWeight();
+});
+$('#wItems').addEventListener('click', (e) => {
+  const id = e.target.dataset?.del;
+  if (!id) return;
+  const item = store.getCarryItems().find((i) => i.id === id);
+  if (!item || !confirm(`Remove “${item.name}” from your items? Days already logged keep their weights.`)) return;
+  store.saveCarryItems(store.getCarryItems().filter((i) => i.id !== id));
+  checkedCarry();
+  pendingCarry.ids.delete(id);
+  renderWeight();
+});
+function addCarryItem() {
+  const name = $('#wItemName').value.trim();
+  const v = num($('#wItemKg').value);
+  if (!name) return $('#wItemName').focus();
+  if (!(v > 0)) return $('#wItemKg').focus();
+  store.saveCarryItems([...store.getCarryItems(), { id: store.uid(), name, kg: Math.round(fromUnit(v) * 1000) / 1000 }]);
+  $('#wItemName').value = '';
+  $('#wItemKg').value = '';
+  $('#wItemKg').blur();
+  renderWeight();
+  toast(`Added ${name}. Tick it when you have it on the scale.`);
+}
+$('#wItemAdd').addEventListener('click', addCarryItem);
+$('#wItemName').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#wItemKg').focus(); } });
+$('#wItemKg').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addCarryItem(); } });
+
 $('#wInput').addEventListener('change', (e) => {
   const v = num(e.target.value);
-  store.setWeight(viewDate, v > 0 ? fromUnit(v) : 0);
+  if (!saveWeighIn(v > 0 ? fromUnit(v) : 0, checkedCarry())) return;
   renderWeight();
-  toast(v > 0 ? `Weight saved for ${dateText(viewDate)}` : 'Weight cleared');
+  const kg = store.getWeights()[viewDate];
+  const scale = store.getWeighIns()[viewDate]?.scale;
+  toast(!kg ? 'Weight cleared'
+    : scale ? `Saved ${wFmt(kg)} ${settings.weightUnit === 'lb' ? 'lb' : 'kg'} body weight for ${dateText(viewDate)}`
+    : `Weight saved for ${dateText(viewDate)}`);
 });
 $('#wInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
 $$('#wUnitSeg .seg-btn').forEach((b) => b.addEventListener('click', () => {

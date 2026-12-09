@@ -351,3 +351,30 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 2px 0 10
 .w-range { display: flex; gap: 4px; margin-top: 10px; }
 .w-range .chip { flex: 1; min-width: 0; padding: 6px 0; min-height: 34px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .w-range .chip.on { color: var(--text); }
+
+/* carried items on the weight card */
+.w-net { margin: 8px 0 0; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.w-net b { color: var(--text); }
+.w-carry { margin-top: 10px; border-top: 1px solid var(--line); }
+.w-carry > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 10px 0 2px; cursor: pointer; font-weight: 600; font-size: 15px; -webkit-user-select: none; user-select: none; }
+.w-carry > summary::-webkit-details-marker { display: none; }
+.w-carry > summary small { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+.w-carry > summary small.on { color: var(--accent); }
+.w-carry > summary .chev { width: 18px; height: 18px; margin-left: auto; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; transition: transform .2s; }
+.w-carry:not([open]) > summary .chev { transform: rotate(-90deg); }
+.w-carry .hint { margin: 6px 0 8px; }
+.w-items { list-style: none; margin: 0 0 8px; padding: 0; }
+.w-items:empty { display: none; }
+.w-items li { display: flex; align-items: center; gap: 8px; min-height: 44px; border-top: 1px solid var(--line); }
+.w-items li:first-child { border-top: 0; }
+.w-items .check { flex: 1; min-width: 0; margin: 0; min-height: 44px; cursor: pointer; }
+.w-item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-item-kg { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.w-item-x { width: 36px; height: 36px; flex: none; border: 0; background: none; color: var(--muted); font-size: 22px; line-height: 1; cursor: pointer; border-radius: 50%; }
+.w-add { display: grid; grid-template-columns: minmax(0, 1fr) 76px auto; gap: 8px; margin-bottom: 4px; }
+.w-add input {
+  min-width: 0; height: 44px; margin: 0; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--bg); font-size: 16px; -webkit-appearance: none; appearance: none;
+}
+.w-add input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.w-add .btn { min-height: 44px; padding: 0 14px; }

@@ -66,6 +66,17 @@
           </label>
           <div class="w-delta" id="wDelta"></div>
         </div>
+        <p class="w-net" id="wNet" hidden></p>
+        <details class="w-carry" id="wCarry">
+          <summary><span>Carrying</span> <small id="wCarrySum"></small><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <p class="hint">Tick what you're holding or wearing on the scale. It's taken off the weight you type.</p>
+          <ul class="w-items" id="wItems"></ul>
+          <div class="w-add">
+            <input id="wItemName" placeholder="Item, e.g. Phone &amp; wallet" autocomplete="off" enterkeyhint="next" />
+            <input id="wItemKg" type="number" inputmode="decimal" step="0.1" min="0" placeholder="kg" enterkeyhint="done" />
+            <button class="btn" id="wItemAdd" type="button">Add</button>
+          </div>
+        </details>
         <svg class="w-spark" id="wSpark" viewBox="0 0 300 64" preserveAspectRatio="none" aria-hidden="true" hidden></svg>
         <p class="hint w-foot" id="wFoot"></p>
         <div class="w-range" id="wRange" role="group" aria-label="Trend range" hidden>
