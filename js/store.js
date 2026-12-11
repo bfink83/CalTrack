@@ -27,6 +27,7 @@ export const DEFAULT_SETTINGS = {
   lastBeefFat: 15,
   weightUnit: 'kg', // kg | lb
   weightRange: '30', // days shown in the weight trend, or 'all'
+  weekStart: 0, // 0 = Sunday, 1 = Monday, 6 = Saturday
 };
 
 export function getSettings() {
@@ -64,6 +65,10 @@ export function setWeight(date, kg) {
   if (kg > 0) out[date] = Math.round(kg * 1000) / 1000;
   set('weights', out);
 }
+
+/** Days you ticked or unticked on the Week tab: { date: true | false }. Missing = automatic. */
+export function getWeekInclude() { return get('weekInclude', {}); }
+export function setWeekInclude(date, on) { set('weekInclude', { ...getWeekInclude(), [date]: on }); }
 
 /** Things you sometimes weigh in with (phone, wallet…): [{ id, name, kg }]. */
 export function getCarryItems() { return get('carryItems', []); }

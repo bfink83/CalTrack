@@ -38,8 +38,10 @@ function showView(name) {
   $$('.view').forEach((v) => (v.hidden = v.id !== 'view-' + name));
   $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === name));
   $('.topbar').style.visibility = name === 'settings' ? 'hidden' : 'visible';
+  $('.topbar').style.display = name === 'week' ? 'none' : ''; // Week has its own week-by-week bar
   window.scrollTo(0, 0);
   if (name === 'add') renderAdd();
+  if (name === 'week') renderWeek();
   if (name === 'settings') renderSettings();
 }
 $$('.tab').forEach((t) => t.addEventListener('click', () => showView(t.dataset.view)));
@@ -1401,6 +1403,131 @@ function reviewSheet({ prefill, photo, fromScan = false }) {
   });
 }
 
+// ---------- week ------------------------------------------------------------
+// Weekly goal = daily calorie target × the days you count. Over/under so far is
+// spread across the counted days that are left, so one big day can be evened out.
+let weekOffset = 0; // 0 = this week, -1 = last week, …
+const keyToDate = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
+const kcalFmt = (n) => Math.round(n).toLocaleString();
+const signed = (n) => `${n > 0 ? '+' : n < 0 ? '−' : '±'}${kcalFmt(Math.abs(n))}`;
+
+function weekDays() {
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  start.setDate(start.getDate() - ((start.getDay() - Number(settings.weekStart || 0) + 7) % 7) + weekOffset * 7);
+  return Array.from({ length: 7 }, (_, i) => store.todayKey(new Date(start.getFullYear(), start.getMonth(), start.getDate() + i)));
+}
+
+function weekData() {
+  const today = store.todayKey();
+  const overrides = store.getWeekInclude();
+  const target = settings.targets.kcal;
+  const days = weekDays().map((k) => {
+    const entries = store.getLog(k);
+    const kcal = totals(entries).kcal;
+    const when = k < today ? 'past' : k === today ? 'today' : 'future';
+    const auto = when === 'past' ? entries.length > 0 : true;
+    return { k, kcal, logged: entries.length > 0, when, on: overrides[k] ?? auto };
+  });
+  const counted = days.filter((d) => d.on);
+  const goal = target * counted.length;
+  const eaten = counted.reduce((a, d) => a + d.kcal, 0);
+  const past = counted.filter((d) => d.when === 'past');
+  const pastDiff = past.reduce((a, d) => a + d.kcal - target, 0);
+  const ahead = counted.filter((d) => d.when !== 'past'); // today + rest of week
+  // What's left of the week's goal after the finished days, shared across today and the days ahead.
+  const perDay = ahead.length ? (goal - past.reduce((a, d) => a + d.kcal, 0)) / ahead.length : null;
+  return { days, counted, goal, eaten, past, pastDiff, ahead, perDay, target, today };
+}
+
+function renderWeek() {
+  const w = weekData();
+  const first = keyToDate(w.days[0].k);
+  const last = keyToDate(w.days[6].k);
+  const range = `${first.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – ${last.toLocaleDateString(undefined, { month: first.getMonth() === last.getMonth() ? undefined : 'short', day: 'numeric' })}`;
+  $('#wkLabel').textContent = weekOffset === 0 ? 'This week' : weekOffset === -1 ? 'Last week' : range;
+  $('#wkLabel').title = range;
+  $('#wkNext').disabled = weekOffset >= 0;
+
+  const left = w.goal - w.eaten;
+  $('#wkEaten').textContent = kcalFmt(w.eaten);
+  $('#wkGoal').textContent = kcalFmt(w.goal);
+  $('#wkLeft').textContent = kcalFmt(Math.abs(left));
+  $('#wkLeftL').textContent = left >= 0 ? 'Left' : 'Over';
+  $('#wkLeft').classList.toggle('over', left < 0);
+  $('#wkBar').style.width = Math.min(100, w.goal ? (w.eaten / w.goal) * 100 : 0) + '%';
+  $('#wkBar').classList.toggle('over', left < 0);
+  $('#wkCount').textContent = `${w.counted.length} of 7 · goal ${kcalFmt(w.target)}/day`;
+
+  const bal = $('#wkBalance');
+  if (!w.counted.length) bal.textContent = 'No days counted. Tick at least one day below.';
+  else if (w.past.length) {
+    const d = Math.round(w.pastDiff);
+    bal.innerHTML = `${w.ahead.length ? 'So far' : 'For the week'}: <b class="${d > 0 ? 'over' : 'under'}">${kcalFmt(Math.abs(d))} kcal ${d > 0 ? 'over' : d < 0 ? 'under' : 'on target'}</b> across ${w.past.length} finished day${w.past.length === 1 ? '' : 's'}.`;
+  } else bal.textContent = `Week goal is ${kcalFmt(w.target)} × ${w.counted.length} day${w.counted.length === 1 ? '' : 's'}. No finished days yet.`;
+
+  const plan = $('#wkPlan');
+  if (w.perDay != null && w.past.length) {
+    const per = Math.round(w.perDay);
+    const todayRow = w.ahead.find((d) => d.when === 'today');
+    const steep = per < w.target * 0.75;
+    plan.innerHTML = `<div class="wk-per"><span>To land on your weekly goal, eat about</span>
+      <b>${kcalFmt(Math.max(0, per))} kcal/day</b>
+      <span>for the ${w.ahead.length} day${w.ahead.length === 1 ? '' : 's'} left${todayRow ? ', including today' : ''} (${signed(per - w.target)} vs your usual ${kcalFmt(w.target)})</span></div>
+      ${todayRow ? `<p class="wk-today">Today: ${kcalFmt(todayRow.kcal)} eaten · <b>${kcalFmt(Math.abs(per - todayRow.kcal))} ${per - todayRow.kcal >= 0 ? 'left' : 'over'}</b> of today's ${kcalFmt(Math.max(0, per))}</p>` : ''}
+      ${per <= 0 ? '<p class="warn">The week\'s goal is already used up. Eating around your normal target for the rest of the week is a sensible way to recover.</p>'
+        : steep ? '<p class="warn">That\'s a steep cut. It\'s fine to spread part of it into next week or simply get back to your normal target.</p>' : ''}`;
+    plan.hidden = false;
+  } else plan.hidden = true;
+
+  const perDay = w.perDay != null ? Math.max(0, Math.round(w.perDay)) : null;
+  $('#wkDays').innerHTML = w.days.map((d) => {
+    const dt = keyToDate(d.k);
+    const name = d.when === 'today' ? 'Today' : dt.toLocaleDateString(undefined, { weekday: 'long' });
+    let sub;
+    if (!d.on) sub = d.logged ? `${kcalFmt(d.kcal)} kcal · not counted` : d.when === 'future' ? 'Not counted' : 'Nothing logged · not counted';
+    else if (d.when === 'past') sub = d.logged ? `${signed(d.kcal - w.target)} vs ${kcalFmt(w.target)}` : 'Nothing logged';
+    else if (d.when === 'today') sub = perDay != null && w.past.length ? `${kcalFmt(d.kcal)} of ${kcalFmt(perDay)} (adjusted)` : `${kcalFmt(d.kcal)} of ${kcalFmt(w.target)}`;
+    else sub = perDay != null && w.past.length ? `Aim for about ${kcalFmt(perDay)}` : `Goal ${kcalFmt(w.target)}`;
+    const over = d.on && d.when === 'past' && d.logged && d.kcal > w.target;
+    return `<li class="${d.on ? '' : 'off'}">
+      <input type="checkbox" class="wk-check" data-k="${d.k}"${d.on ? ' checked' : ''} aria-label="Count ${esc(name)}" />
+      <button class="wk-open" type="button" data-k="${d.k}">
+        <span class="li-name">${esc(name)} <small>${dt.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</small></span>
+        <span class="li-sub ${over ? 'over' : ''}">${esc(sub)}</span>
+      </button>
+      <span class="li-kcal">${d.logged || d.when !== 'future' ? `${kcalFmt(d.kcal)} <small>kcal</small>` : ''}</span>
+    </li>`;
+  }).join('');
+}
+
+$('#wkDays').addEventListener('change', (e) => {
+  const k = e.target.dataset?.k;
+  if (!k) return;
+  store.setWeekInclude(k, e.target.checked);
+  renderWeek();
+});
+$('#wkDays').addEventListener('click', (e) => {
+  const btn = e.target.closest('.wk-open');
+  if (btn) {
+    viewDate = btn.dataset.k;
+    followToday = viewDate === store.todayKey();
+    renderToday();
+    showView('today');
+    return;
+  }
+  // Tapping anywhere else on the row toggles it, like a checklist.
+  const li = e.target.closest('li');
+  if (li && e.target.type !== 'checkbox') {
+    const cb = $('.wk-check', li);
+    cb.checked = !cb.checked;
+    cb.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+});
+$('#wkPrev').addEventListener('click', () => { weekOffset -= 1; renderWeek(); });
+$('#wkNext').addEventListener('click', () => { weekOffset = Math.min(0, weekOffset + 1); renderWeek(); });
+$('#wkLabel').addEventListener('click', () => { weekOffset = 0; renderWeek(); });
+
 // ---------- settings --------------------------------------------------------
 // Macro targets are a % split of the calorie target (always totals 100), so the
 // gram targets always add back up to the calories.
@@ -1474,6 +1601,7 @@ function renderSettings() {
   else renderTargets();
   $('#apiKey').value = settings.apiKey;
   $('#ocrMode').value = settings.ocrMode;
+  $('#weekStart').value = String(settings.weekStart ?? 0);
   const s = learnStats();
   $('#learnStats').textContent = s.scans
     ? `Remembered ${s.scans} scan${s.scans === 1 ? '' : 's'} (${s.corrected} corrected by you)${s.patterns ? `, ${s.patterns} repeated misread pattern${s.patterns === 1 ? '' : 's'} learned` : ''}.`
@@ -1496,6 +1624,10 @@ $('#apiKey').addEventListener('change', (e) => {
   settings.apiKey = e.target.value.trim();
   store.saveSettings(settings);
   toast(settings.apiKey ? 'API key saved on this device' : 'API key removed');
+});
+$('#weekStart').addEventListener('change', (e) => {
+  settings.weekStart = Number(e.target.value);
+  store.saveSettings(settings);
 });
 $('#ocrMode').addEventListener('change', (e) => {
   settings.ocrMode = e.target.value;
@@ -1542,6 +1674,7 @@ function renderAll() {
   renderToday();
   renderSettings();
   if (!$('#view-add').hidden) renderAdd();
+  if (!$('#view-week').hidden) renderWeek();
 }
 
 renderAll();
