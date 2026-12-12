@@ -42,6 +42,7 @@ function showView(name) {
   window.scrollTo(0, 0);
   if (name === 'add') renderAdd();
   if (name === 'week') renderWeek();
+  if (name === 'today') renderWeight(); // chart is sized to the card, which has no width while hidden
   if (name === 'settings') renderSettings();
 }
 $$('.tab').forEach((t) => t.addEventListener('click', () => showView(t.dataset.view)));
@@ -177,17 +178,40 @@ function renderWeight() {
     let lo = Math.min(...vals);
     let hi = Math.max(...vals);
     if (hi - lo < 1) { const mid = (hi + lo) / 2; lo = mid - 0.5; hi = mid + 0.5; }
-    const xy = pts.map((k, i) => {
-      const x = ((dayNum(k) - d0) / (span - 1)) * 292 + 4;
-      const yv = 58 - ((vals[i] - lo) / (hi - lo)) * 52;
-      return [x.toFixed(1), yv.toFixed(1)];
-    });
-    // Dots for each weigh-in on shorter ranges; on long ones just the line (plus the viewed day).
-    const dots = pts.length <= 45;
-    spark.innerHTML = `<polyline points="${xy.map((p) => p.join(',')).join(' ')}" />` +
+    // Round grid values: the smallest "nice" step giving at most 4 bands.
+    const step = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50].find((s) => (Math.ceil(hi / s) - Math.floor(lo / s)) <= 4) || 100;
+    lo = Math.floor(lo / step + 1e-9) * step;
+    hi = Math.ceil(hi / step - 1e-9) * step;
+    if (hi - lo < step * 2) hi = lo + step * 2;
+    const ticks = [];
+    for (let v = lo; v <= hi + step / 2; v += step) ticks.push(Math.round(v * 100) / 100);
+    const dec = step < 1 ? 1 : 0;
+
+    // Drawn at the card's real pixel width so the numbers aren't stretched.
+    const W = Math.max(240, Math.round(spark.parentElement.clientWidth - 32) || 340);
+    const H = 150;
+    const padL = 40, padR = 10, padT = 8, padB = 22;
+    const X = (k) => padL + (span > 1 ? (dayNum(k) - d0) / (span - 1) : 1) * (W - padL - padR);
+    const Y = (v) => padT + (1 - (v - lo) / (hi - lo)) * (H - padT - padB);
+    const xy = pts.map((k, i) => [X(k).toFixed(1), Y(vals[i]).toFixed(1)]);
+
+    // Date labels: start, middle and end of the range.
+    const dayKey = (n) => store.todayKey(new Date(y, m - 1, d - (span - 1) + n));
+    const xKeys = [dayKey(0), dayKey(Math.round((span - 1) / 2)), viewDate];
+    const xLbl = (k) => keyToDate(k).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
+    const dots = pts.length <= 45; // dots per weigh-in on shorter ranges; long ones just the line
+    spark.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    spark.style.height = H + 'px';
+    spark.innerHTML =
+      ticks.map((v) => `<line class="grid" x1="${padL}" x2="${W - padR}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" />
+        <text class="ylbl" x="${padL - 6}" y="${Y(v).toFixed(1)}">${v.toFixed(dec)}</text>`).join('') +
+      xKeys.map((k, i) => `<line class="grid v" x1="${X(k).toFixed(1)}" x2="${X(k).toFixed(1)}" y1="${padT}" y2="${H - padB}" />
+        <text class="xlbl" x="${X(k).toFixed(1)}" y="${H - 6}" text-anchor="${['start', 'middle', 'end'][i]}">${esc(xLbl(k))}</text>`).join('') +
+      `<polyline points="${xy.map((p) => p.join(',')).join(' ')}" />` +
       xy.map(([x, yv], i) => (pts[i] === viewDate
-        ? `<circle cx="${x}" cy="${yv}" r="4" class="now" />`
-        : dots ? `<circle cx="${x}" cy="${yv}" r="2.5" />` : '')).join('');
+        ? `<circle cx="${x}" cy="${yv}" r="4.5" class="now" />`
+        : dots ? `<circle cx="${x}" cy="${yv}" r="3" />` : '')).join('');
     spark.removeAttribute('hidden');
     const change = Math.round((vals[vals.length - 1] - vals[0]) * 10) / 10;
     const changeTxt = `${change > 0 ? '+' : change < 0 ? '−' : '±'}${Math.abs(change).toFixed(1)}`;
@@ -203,6 +227,11 @@ function renderWeight() {
       : past.length >= 2 ? `Fewer than 2 weigh-ins in the ${range.long.toLowerCase()}. Pick a longer range.` : '';
   }
 }
+let resizeTimer;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (!$('#view-today').hidden) renderWeight(); }, 150);
+});
 $$('#wRange .chip').forEach((c) => c.addEventListener('click', () => {
   settings.weightRange = c.dataset.r;
   store.saveSettings(settings);
