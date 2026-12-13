@@ -70,6 +70,10 @@ export function setWeight(date, kg) {
 export function getWeekInclude() { return get('weekInclude', {}); }
 export function setWeekInclude(date, on) { set('weekInclude', { ...getWeekInclude(), [date]: on }); }
 
+/** Bowls, plates and boxes you weigh food in: [{ id, name, g }]. */
+export function getContainers() { return get('containers', []); }
+export function saveContainers(list) { set('containers', list); }
+
 /** Things you sometimes weigh in with (phone, wallet…): [{ id, name, kg }]. */
 export function getCarryItems() { return get('carryItems', []); }
 export function saveCarryItems(list) { set('carryItems', list); }

@@ -587,6 +587,8 @@ function renderSearch() {
 const beefFat = $('#beefFat');
 const beefRange = $('#beefFatRange');
 const beefGrams = $('#beefGrams');
+// mountTare is a function declaration (hoisted); its store calls only run at use time.
+const beefTare = mountTare($('#beefTare'), () => renderBeef());
 beefFat.value = beefRange.value = settings.lastBeefFat;
 
 function beefFatValue() {
@@ -597,7 +599,7 @@ function renderBeef() {
   const fat = beefFatValue();
   const per100 = groundBeefPer100(fat, beefState === 'cooked');
   $('#beefPer100').textContent = `${100 - fat}/${fat} ${beefState} · per 100 g: ${per100.kcal} kcal · ${per100.protein} g protein · ${per100.fat} g fat`;
-  const g = num(beefGrams.value);
+  const g = beefTare.net(num(beefGrams.value));
   $('#beefPreview').innerHTML = previewHtml(scaleBy(per100, g));
   $('#beefLog').disabled = g <= 0;
   $('#beefHint').textContent =
@@ -631,13 +633,14 @@ $$('.beef .seg-btn').forEach((b) =>
 );
 $('#beefLog').addEventListener('click', () => {
   const fat = beefFatValue();
-  const g = num(beefGrams.value);
+  const g = beefTare.net(num(beefGrams.value));
   if (!g) return;
   const food = { name: `Ground beef ${100 - fat}/${fat} (${beefState})`, basis: '100g', per100: groundBeefPer100(fat, beefState === 'cooked') };
   addEntry(makeEntry(food, { grams: g }));
   settings.lastBeefFat = fat;
   store.saveSettings(settings);
   beefGrams.value = '';
+  beefTare.reset();
   renderBeef();
   renderAdd();
 });
@@ -672,6 +675,115 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('#sheet').hidden) dismissSheet();
 });
 
+// ----- containers (bowl, plate…) taken off a gram reading, like Carrying on the weight card -----
+/**
+ * Mounts a fold-out "Container" list into `slot`. Ticks start empty each time.
+ * net(v) returns grams of food (v minus ticked containers) and updates the note;
+ * show(false) hides it (e.g. when measuring in ml or portions) and stops deducting.
+ */
+function mountTare(slot, onChange) {
+  const ticked = new Set();
+  let active = true;
+  let lastTyped = 0;
+  slot.classList.add('w-carry', 'tare');
+  const sum = () => (active ? store.getContainers().filter((c) => ticked.has(c.id)).reduce((a, c) => a + c.g, 0) : 0);
+  const render = () => {
+    const list = store.getContainers();
+    for (const id of [...ticked]) if (!list.some((c) => c.id === id)) ticked.delete(id);
+    const off = sum();
+    slot.innerHTML = `<summary><span>Container</span> <small class="${off ? 'on' : ''}">${off ? `−${fmt(off)} g` : list.length ? `${list.length} saved` : ''}</small><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+      <p class="hint">Weighing the food in a bowl or on a plate? Tick it and its weight is taken off the grams you type.</p>
+      <ul class="w-items">${list.map((c) => `<li>
+        <label class="check"><input type="checkbox" data-id="${esc(c.id)}"${ticked.has(c.id) ? ' checked' : ''} /> <span class="w-item-name">${esc(c.name)}</span></label>
+        <span class="w-item-kg">${fmt(c.g)} g</span>
+        <button class="w-item-x" type="button" data-del="${esc(c.id)}" aria-label="Remove ${esc(c.name)}">×</button></li>`).join('')}</ul>
+      <div class="w-add">
+        <input class="t-name" placeholder="Container, e.g. Blue bowl" autocomplete="off" enterkeyhint="next" />
+        <input class="t-g" type="number" inputmode="decimal" min="0" placeholder="g" enterkeyhint="done" />
+        <button class="btn t-add" type="button">Add</button>
+      </div>
+      <p class="tare-net" hidden></p>`;
+    note();
+  };
+  const note = () => {
+    const el = $('.tare-net', slot);
+    const off = sum();
+    if (!el) return;
+    el.hidden = !(off && lastTyped);
+    if (off && lastTyped) {
+      const food = lastTyped - off;
+      el.innerHTML = food > 0
+        ? `Food <b>${fmt(food)} g</b> · scale ${fmt(lastTyped)} − ${fmt(off)} container`
+        : `The container weighs more than ${fmt(lastTyped)} g. Type the full scale reading, container included.`;
+      el.classList.toggle('warn', food <= 0);
+    }
+  };
+  const add = () => {
+    const name = $('.t-name', slot).value.trim();
+    const g = num($('.t-g', slot).value);
+    if (!name) return $('.t-name', slot).focus();
+    if (!(g > 0)) return $('.t-g', slot).focus();
+    const c = { id: store.uid(), name, g: round1(g) };
+    store.saveContainers([...store.getContainers(), c]);
+    ticked.add(c.id); // you're adding it because it's on the scale now
+    render();
+    slot.open = true;
+    onChange();
+    toast(`Saved ${name}`);
+  };
+  slot.addEventListener('change', (e) => {
+    const id = e.target.dataset?.id;
+    if (!id) return;
+    if (e.target.checked) ticked.add(id);
+    else ticked.delete(id);
+    render();
+    slot.open = true;
+    onChange();
+  });
+  slot.addEventListener('click', (e) => {
+    if (e.target.closest('.t-add')) return add();
+    const id = e.target.dataset?.del;
+    if (!id) return;
+    const c = store.getContainers().find((x) => x.id === id);
+    if (!c || !confirm(`Remove “${c.name}” from your containers?`)) return;
+    store.saveContainers(store.getContainers().filter((x) => x.id !== id));
+    ticked.delete(id);
+    render();
+    slot.open = true;
+    onChange();
+  });
+  slot.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    if (e.target.classList.contains('t-name')) { e.preventDefault(); $('.t-g', slot).focus(); }
+    if (e.target.classList.contains('t-g')) { e.preventDefault(); add(); }
+  });
+  // Typing in the add-container boxes shouldn't count as editing the amount.
+  slot.addEventListener('input', (e) => e.stopPropagation());
+  // Containers may have been added or removed in another sheet: refresh when opened.
+  slot.addEventListener('toggle', () => {
+    const typing = document.activeElement?.matches?.('.t-name, .t-g') && slot.contains(document.activeElement);
+    if (slot.open && !typing) render();
+  });
+  render();
+  return {
+    net(v) {
+      lastTyped = v;
+      note();
+      return Math.max(0, round1(v - sum()));
+    },
+    show(on) {
+      active = on;
+      slot.hidden = !on;
+    },
+    reset() {
+      ticked.clear();
+      lastTyped = 0;
+      render();
+    },
+  };
+}
+const tareSlot = () => '<details class="tare-slot"></details>';
+
 const GRAM_CHIPS = [50, 100, 150, 200, 250];
 const COUNT_CHIPS = [0.5, 1, 2, 3];
 
@@ -704,6 +816,7 @@ function foodSheet(food, { initial = food.lastAmount, confirmText = 'Log it', on
         : `<div class="field unit-tag"><span>&nbsp;</span><b>${esc(modes[0].label)}</b></div>`}
     </div>
     <div class="chips" id="amtChips"></div>
+    ${tareSlot()}
     ${mealPicker ? `<label class="field"><span>Meal</span><select id="amtMeal">${MEALS.map((m) => `<option${m === meal ? ' selected' : ''}>${m}</option>`).join('')}</select></label>` : ''}
     <div class="preview" id="amtPreview"></div>
     <button class="btn primary" id="amtOk">${esc(confirmText)}</button>
@@ -712,11 +825,14 @@ function foodSheet(food, { initial = food.lastAmount, confirmText = 'Log it', on
   const modeSel = $('#amtMode', root);
   if (modeSel) modeSel.value = modeId;
   const current = () => modes.find((m) => m.id === (modeSel ? modeSel.value : modeId));
+  // Containers only make sense when typing a weight in grams.
+  const tare = mountTare($('.tare-slot', root), () => update());
   const amount = () => {
     const m = current();
     const v = num(input.value);
+    tare.show(m.id === 'base' && base === 'g');
     if (m.grams) return { grams: round1(v * m.grams), portion: { label: m.raw, grams: m.grams }, qty: v };
-    return { grams: v };
+    return { grams: m.id === 'base' && base === 'g' ? tare.net(v) : v };
   };
   const chips = () => {
     const m = current();
@@ -856,6 +972,7 @@ function foodEditor({ food = null, entryId = null } = {}) {
       <label class="field"><span>Amount eaten</span><input type="number" inputmode="decimal" id="mAmt" placeholder="0" /></label>
       <label class="field"><span>Measured in</span><select id="mAmtMode"></select></label>
     </div>
+    ${tareSlot()}
     <div class="preview" id="mPreview"></div>
     <label class="check"><input type="checkbox" id="mSave" /> Save to My Foods for next time</label>`}
     <button class="btn primary" id="mOk">${editingFood || editingEntry ? 'Save' : 'Log it'}</button>
@@ -909,16 +1026,20 @@ function foodEditor({ food = null, entryId = null } = {}) {
     $('#mPreview', root).innerHTML = previewHtml(scaleBy(food.per100, a.grams, isUnit ? 'unit' : 'g'));
     $('#mOk', root).disabled = !(a.grams > 0);
   };
+  const tareEl = $('.tare-slot', root);
+  const tare = tareEl ? mountTare(tareEl, () => sync()) : null;
   const amount = (food) => {
     const v = num($('#mAmt', root).value);
     const m = $('#mAmtMode', root).value;
+    const grams = m === 'base' && food.basis === '100g';
+    tare?.show(grams);
     if (m && m.startsWith('p')) {
       const [label, g] = food.portions[Number(m.slice(1))];
       return { grams: round1(v * g), portion: { label, grams: g }, qty: v };
     }
-    return { grams: v };
+    return { grams: grams && tare ? tare.net(v) : v };
   };
-  $$('input, select', root).forEach((el) => el.addEventListener('input', sync));
+  $$('input, select', root).forEach((el) => { if (!el.closest('.tare-slot')) el.addEventListener('input', sync); });
   sync();
 
   const saveFood = (food) => {
@@ -1332,6 +1453,7 @@ function reviewSheet({ prefill, photo, fromScan = false }) {
     <label class="check"><input type="checkbox" id="rSave" checked /> Save to My Foods</label>
     <label class="field"><span id="rAmtLabel">Amount eaten (g)</span>
       <input type="number" inputmode="decimal" id="rGrams" placeholder="0" /></label>
+    ${tareSlot()}
     <div class="preview" id="rPreview"></div>
     <button class="btn primary" id="rOk">Log it</button>
     <button class="btn ghost wide" id="rSaveOnly" style="margin-top:10px">Save to My Foods without logging</button>
@@ -1347,6 +1469,14 @@ function reviewSheet({ prefill, photo, fromScan = false }) {
     basis: $('#rBasis', root).value,
     per100: Object.fromEntries(Object.entries(boxes).map(([k, s]) => [k, num($(s, root).value)])),
   });
+  const tare = mountTare($('.tare-slot', root), () => update());
+  // Amount eaten, with any ticked containers taken off (grams only).
+  const eaten = () => {
+    const inGrams = $('#rBasis', root).value !== '100ml';
+    tare.show(inGrams);
+    const v = num($('#rGrams', root).value);
+    return inGrams ? tare.net(v) : v;
+  };
   const update = () => {
     const v = read();
     const w = energyCheck(v.per100);
@@ -1354,11 +1484,11 @@ function reviewSheet({ prefill, photo, fromScan = false }) {
     $('#rWarn', root).textContent = w;
     const unit = v.basis === '100ml' ? 'ml' : 'g';
     $('#rAmtLabel', root).textContent = `Amount eaten (${unit})`;
-    const g = num($('#rGrams', root).value);
+    const g = eaten();
     $('#rPreview', root).innerHTML = previewHtml(scaleBy(v.per100, g));
     $('#rOk', root).disabled = g <= 0;
   };
-  $$('input, select', root).forEach((el) => el.addEventListener('input', update));
+  $$('input, select', root).forEach((el) => { if (!el.closest('.tare-slot')) el.addEventListener('input', update); });
   $('#rUndoLearn', root)?.addEventListener('click', () => {
     for (const [k, s] of Object.entries(boxes)) $(s, root).value = rawRead[k] ?? '';
     $('#rLearned', root).remove();
@@ -1406,7 +1536,7 @@ function reviewSheet({ prefill, photo, fromScan = false }) {
 
   $('#rOk', root).addEventListener('click', () => {
     const v = read();
-    const g = num($('#rGrams', root).value);
+    const g = eaten();
     if (!g) return;
     learn(v);
     if ($('#rSave', root).checked) saveFood(v);
