@@ -95,18 +95,21 @@ function totals(entries) {
 /** "150 g", "2 × medium (364 g)", "1 serving". */
 function amountText(e) {
   if (!e.grams) return '';
-  if (e.unit === 'unit') return `${fmt(e.grams)} ${e.unitName || 'serving'}`;
+  if (e.unit === 'unit') return `${fmt(e.grams)} ${plural(e.unitName || 'serving', e.grams)}`;
   if (e.portion && e.qty) return `${fmt(e.qty)} × ${portionName(e.portion.label).replace(/\s*\(.*?\)/g, '')} (${fmt(e.grams)} ${e.unit || 'g'})`;
   return `${fmt(e.grams)} ${e.unit || 'g'}`;
 }
 const portionName = (label) => String(label).replace(/^1 /, '');
+/** "drink" → "drinks", "glass" → "glasses". Multi-word names ("slice of bread") are left alone. */
+const plural = (word, n) => (n === 1 || /\s/.test(word) || /s$/.test(word) && !/(ss|us)$/.test(word) ? word
+  : /(s|sh|ch|x|z)$/.test(word) ? word + 'es' : word + 's');
 
 function entryLi(e) {
   const amt = amountText(e);
   return `<li data-id="${e.id}">
     <div class="li-main">
       <div class="li-name">${esc(e.name)}</div>
-      <div class="li-sub">${amt ? esc(amt) + ' · ' : ''}<span class="dot p"></span>${fmt(e.protein)}P<span class="dot c"></span>${fmt(e.carbs)}C<span class="dot f"></span>${fmt(e.fat)}F</div>
+      <div class="li-sub">${amt ? esc(amt) + ' · ' : ''}${e.kcalOnly ? 'calories only' : `<span class="dot p"></span>${fmt(e.protein)}P<span class="dot c"></span>${fmt(e.carbs)}C<span class="dot f"></span>${fmt(e.fat)}F`}</div>
     </div>
     <div class="li-kcal">${Math.round(e.kcal)} <small>kcal</small></div>
   </li>`;
@@ -459,6 +462,7 @@ function makeEntry(food, amount) {
     qty: amount.qty || null,
     portions: food.portions || null,
     unitName: food.unitName || null,
+    ...(food.kcalOnly ? { kcalOnly: true } : {}),
     ...scaleBy(food.per100, amount.grams, unit),
   };
 }
@@ -470,8 +474,96 @@ function foodSubline(f) {
   const p = f.per100;
   const per = f.basis === 'unit' ? `per ${f.unitName || 'serving'}` : `per 100 ${f.basis === '100ml' ? 'ml' : 'g'}`;
   const last = f.lastAmount && f.lastDate ? ` · last: ${amountText({ ...f.lastAmount, unit: f.basis === 'unit' ? 'unit' : f.basis === '100ml' ? 'ml' : 'g', unitName: f.unitName })}` : '';
-  return `${per} · ${Math.round(p.kcal)} kcal · ${fmt(p.protein)}P ${fmt(p.carbs)}C ${fmt(p.fat)}F${last}`;
+  return `${per} · ${Math.round(p.kcal)} kcal · ${f.kcalOnly ? 'calories only' : `${fmt(p.protein)}P ${fmt(p.carbs)}C ${fmt(p.fat)}F`}${last}`;
 }
+
+// ---------- quick calories (no macros) ---------------------------------------
+// Rough per-drink values; tap a chip to fill it in, tap again to count another.
+const QUICK_PRESETS = [
+  { name: 'Beer (330 ml)', kcal: 145, unit: 'drink' },
+  { name: 'Pint of beer (500 ml)', kcal: 215, unit: 'drink' },
+  { name: 'Glass of wine (150 ml)', kcal: 125, unit: 'glass' },
+  { name: 'Shot (40 ml)', kcal: 95, unit: 'shot' },
+  { name: 'Cocktail', kcal: 200, unit: 'drink' },
+  { name: 'Hard seltzer (330 ml)', kcal: 100, unit: 'can' },
+];
+
+function quickSheet() {
+  // Your own calories-only items, newest first, ahead of the presets.
+  const mine = historyFoods(400).filter((f) => f.kcalOnly && f.name !== 'Quick calories').slice(0, 8)
+    .map((f) => ({ name: f.name, kcal: Math.round(f.per100.kcal), unit: f.unitName || 'serving' }));
+  const chips = [...mine, ...QUICK_PRESETS.filter((p) => !mine.some((m) => m.name.toLowerCase() === p.name.toLowerCase()))];
+  const root = openSheet(`
+    <h3>Quick calories</h3>
+    <p class="sub">Just the calories, no macros. Handy for drinks or when you don't feel like fully tracking. Logs to ${esc(currentMeal)}.</p>
+    <div class="chips" id="qChips">${chips.map((c, i) => `<button class="chip" type="button" data-i="${i}">${esc(c.name)} <small>${c.kcal}</small></button>`).join('')}</div>
+    <div class="field-row">
+      <label class="field"><span>Calories each</span><input type="number" inputmode="numeric" id="qKcal" min="0" placeholder="0" /></label>
+      <div class="field"><span>How many</span>
+        <div class="stepper">
+          <button type="button" id="qMinus" aria-label="One fewer">−</button>
+          <input type="number" inputmode="decimal" id="qCount" min="0" value="1" aria-label="How many" />
+          <button type="button" id="qPlus" aria-label="One more">+</button>
+        </div>
+      </div>
+    </div>
+    <label class="field"><span>Name <small>(optional)</small></span><input id="qName" placeholder="e.g. Beer, Snack at the party" autocomplete="off" /></label>
+    <p class="q-total" id="qTotal"></p>
+    <button class="btn primary" id="qOk">Log it</button>`);
+  let unit = 'serving';
+  let picked = null;
+  const kcalEl = $('#qKcal', root);
+  const countEl = $('#qCount', root);
+  const nameEl = $('#qName', root);
+  const update = () => {
+    const kcal = num(kcalEl.value);
+    const n = num(countEl.value);
+    const total = Math.round(kcal * n);
+    $('#qTotal', root).innerHTML = total ? `Adds <b>${total.toLocaleString()} kcal</b>${n !== 1 ? ` (${fmt(n)} × ${Math.round(kcal)})` : ''}` : '';
+    $('#qOk', root).disabled = !(total > 0);
+    $$('#qChips .chip', root).forEach((c) => c.classList.toggle('on', Number(c.dataset.i) === picked));
+  };
+  $('#qChips', root).addEventListener('click', (e) => {
+    const chip = e.target.closest('.chip');
+    if (!chip) return;
+    const i = Number(chip.dataset.i);
+    const c = chips[i];
+    if (picked === i) countEl.value = String(num(countEl.value) + 1); // tap again = one more
+    else {
+      picked = i;
+      kcalEl.value = c.kcal;
+      nameEl.value = c.name;
+      countEl.value = '1';
+      unit = c.unit;
+    }
+    update();
+  });
+  const step = (d) => { countEl.value = String(Math.max(1, num(countEl.value) + d)); update(); };
+  $('#qMinus', root).addEventListener('click', () => step(-1));
+  $('#qPlus', root).addEventListener('click', () => step(1));
+  // Typing your own number or name means it's no longer the preset.
+  kcalEl.addEventListener('input', () => { picked = null; unit = 'serving'; update(); });
+  nameEl.addEventListener('input', () => { picked = null; update(); });
+  countEl.addEventListener('input', update);
+  $('#qOk', root).addEventListener('click', () => {
+    const kcal = num(kcalEl.value);
+    const n = num(countEl.value);
+    if (!(kcal * n > 0)) return;
+    const food = {
+      name: nameEl.value.trim() || 'Quick calories',
+      basis: 'unit',
+      unitName: unit,
+      kcalOnly: true,
+      per100: { kcal: Math.round(kcal), protein: 0, carbs: 0, fat: 0 },
+    };
+    addEntry(makeEntry(food, { grams: n }));
+    closeSheet();
+    renderAdd();
+  });
+  update();
+  setTimeout(() => kcalEl.focus(), 250);
+}
+$('#quickBtn').addEventListener('click', quickSheet);
 
 /** Render a tappable food list; tapping opens the amount sheet. */
 function fillFoodList(ul, foods) {

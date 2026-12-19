@@ -134,7 +134,10 @@
       </label>
       <input type="file" id="scanInput" accept="image/*" capture="environment" hidden />
 
-      <button class="btn ghost wide manual-btn" id="manualBtn">+ Manual entry</button>
+      <div class="btn-row manual-row">
+        <button class="btn ghost" id="manualBtn">+ Manual entry</button>
+        <button class="btn ghost" id="quickBtn">+ Quick calories</button>
+      </div>
 
       <details class="fold" data-fold="recent" id="recentFold" open>
         <summary class="section-title">Recent <small class="fold-count" id="recentCount"></small><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>

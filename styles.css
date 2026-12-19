@@ -418,3 +418,15 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 2px 0 10
 .tare-net { margin: 4px 0 12px; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .tare-net b { color: var(--text); }
 .tare-net.warn { color: var(--warn-ink); }
+
+/* quick calories */
+.manual-row { margin: 0 0 4px; }
+.manual-row .btn { min-width: 0; padding: 0 10px; white-space: nowrap; }
+#qChips .chip small { color: var(--muted); margin-left: 4px; font-variant-numeric: tabular-nums; }
+.stepper { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; height: 48px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); overflow: hidden; }
+.stepper button { border: 0; background: none; font-size: 22px; line-height: 1; color: var(--accent); cursor: pointer; }
+.stepper button:active { background: var(--accent-soft); }
+.field .stepper input:not([type="checkbox"]):not([type="range"]) { height: 100%; border: 0; border-radius: 0; padding: 0; text-align: center; background: transparent; font-variant-numeric: tabular-nums; }
+.field .stepper input:focus { outline: none; }
+.q-total { min-height: 22px; margin: 0 0 12px; text-align: center; font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.q-total b { color: var(--text); font-size: 17px; }

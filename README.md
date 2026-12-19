@@ -44,3 +44,5 @@ The **Weight** card on Today logs your body weight for the day you're viewing (u
 The **Week** tab adds up calories for the week. The weekly goal is your daily calorie target times the days you count. It shows how far over or under you are on finished days, and the kcal/day to eat for the rest of the week (today included) to land on the weekly goal. Untick days you did not log so they are left out. Past days with nothing logged start unticked. Pick the first day of the week in Settings (Sunday by default).
 
 **Containers:** wherever you enter grams (any food, manual entry, scan review, ground beef), open **Container** to save bowls and plates with their empty weight. Tick the ones on the scale and type the full scale reading. The container weight is taken off, and the line under it shows the math. Ticks start empty each time.
+
+**Quick calories:** on Add, tap **+ Quick calories** to log just a calorie number with no macros. It has chips for common drinks (tap a chip again to count another) and a count stepper. Items you name show up as chips next time and in Recent.

@@ -106,6 +106,7 @@ export function fromEntry(e, date) {
     unitName: e.unitName || (hasPer ? null : 'serving'),
     lastAmount: hasPer ? { grams: e.grams, portion: e.portion || null, qty: e.qty || null } : { grams: 1 },
     lastDate: date,
+    ...(e.kcalOnly ? { kcalOnly: true } : {}),
     kind: 'history',
   };
 }
