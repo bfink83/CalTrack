@@ -39,13 +39,32 @@ function showView(name) {
   $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === name));
   $('.topbar').style.visibility = name === 'settings' ? 'hidden' : 'visible';
   $('.topbar').style.display = name === 'week' ? 'none' : ''; // Week has its own week-by-week bar
-  window.scrollTo(0, 0);
+  $('main').scrollTop = 0;
   if (name === 'add') renderAdd();
   if (name === 'week') renderWeek();
   if (name === 'today') renderWeight(); // chart is sized to the card, which has no width while hidden
   if (name === 'settings') renderSettings();
 }
 $$('.tab').forEach((t) => t.addEventListener('click', () => showView(t.dataset.view)));
+
+// Only <main> scrolls (see the app-shell note in styles.css). iOS can still shift the whole
+// page to show a focused field above the keyboard and not always shift it back: undo that
+// once the keyboard closes, so the tab bar and sheets stay where they belong.
+function resetPageShift() {
+  if (window.scrollY || document.documentElement.scrollTop || document.body.scrollTop) {
+    window.scrollTo(0, 0);
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+  }
+}
+document.addEventListener('focusout', () => setTimeout(() => {
+  const a = document.activeElement;
+  if (!a || !a.matches('input, select, textarea')) resetPageShift(); // focus left all fields: keyboard closed
+}, 100));
+window.visualViewport?.addEventListener('resize', () => {
+  // Keyboard fully closed (viewport back to full height).
+  if (window.visualViewport.height >= window.innerHeight - 1) resetPageShift();
+});
 
 function shiftDay(delta) {
   const [y, m, d] = viewDate.split('-').map(Number);
