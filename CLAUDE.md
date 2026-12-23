@@ -28,7 +28,8 @@ this file. Where they disagree, this file is current.
 
 - **App shell: the window never scrolls.** `body` is a full-height flex column: `.topbar`, `main`
   (the only scroll container) and `.tabbar`. A `position: fixed` tab bar over a scrolling page got
-  stuck mid-screen and sheets opened off-screen on iOS. Don't reintroduce window scrolling. Scroll
+  stuck mid-screen and sheets opened off-screen on iOS. The user confirmed the fix on their iPhone
+  (Dec 2026). Don't reintroduce window scrolling. Scroll
   `main` (e.g. `$('main').scrollTop = 0`). `resetPageShift()` undoes iOS keyboard shifts.
 - Inputs and selects: font-size ≥ 16px (stops zoom), `appearance: none`, fixed 48px height,
   `min-width: 0` in grids. Native selects and date inputs otherwise size themselves differently.
@@ -99,5 +100,3 @@ Export/import copies every `caltrack.*` key except the API key.
 - Option offered, not built: have Today's ring use the Week tab's adjusted (catch-up) target.
 - The Container section in the **scan review** sheet is untested end-to-end: it needs a real
   label photo. Same component as the tested sheets.
-- The iPhone scrolling fix (Dec 22) was verified in Chromium only. Ask the user whether it's fixed on
-  the phone.
