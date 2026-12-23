@@ -1,5 +1,7 @@
 # CalTrack — Plan
 
+> Original design doc. For the current feature set, data model and working notes, see `CLAUDE.md`.
+
 A mobile-first web app (installable to the home screen) that logs calories and macros
 (protein / carbs / fat) per day. No backend, no build step: static files, data stored on the device.
 

@@ -1,0 +1,103 @@
+# CalTrack: notes for Claude
+
+Mobile calorie and macro tracker, installed on an iPhone 15 Pro Max as a home-screen web app (PWA).
+Static files, **no build step, no backend**: everything is stored in the browser's localStorage.
+The user is in Israel and scans Hebrew nutrition labels.
+
+`PLAN.md` has the original design (label scanner, USDA data, ground-beef model). It is older than
+this file. Where they disagree, this file is current.
+
+## Working on it
+
+- **Run locally:** `python3 -m http.server 8765` in the repo root, open `http://localhost:8765`.
+- **Deploy:** `netlify.toml` publishes the repo root as-is. `main` is what the user's phone gets.
+- **Release checklist (every user-visible change):**
+  1. Bump `CACHE` in `sw.js` (`caltrack-vN` → `vN+1`) so installed phones pick up the update.
+  2. Add a line to `README.md` for new features.
+  3. Commit and push the working branch. In past sessions the user asked for finished features
+     to be pushed to `main` too. Confirm that with them in a new session rather than assuming it.
+- **Testing:** Playwright + Chromium with `devices['iPhone 15 Pro Max']`. Seed data straight into
+  localStorage (`caltrack.log.YYYY-MM-DD`, `caltrack.weights`, …), reload, drive the UI, assert on
+  stored values and take screenshots. Use `page.clock.install({ time })` to pin dates (week tab,
+  meal-by-time). WebKit isn't installed in the cloud sandbox, so iOS-only Safari bugs can't be
+  reproduced there: say so when a fix targets one.
+- No tests or linter are committed. Code style: plain ES modules, 2-space indent, small helpers,
+  `$`/`$$` query helpers, `esc()` on every interpolated string in HTML templates.
+
+## iPhone / Safari rules (learned the hard way)
+
+- **App shell: the window never scrolls.** `body` is a full-height flex column: `.topbar`, `main`
+  (the only scroll container) and `.tabbar`. A `position: fixed` tab bar over a scrolling page got
+  stuck mid-screen and sheets opened off-screen on iOS. Don't reintroduce window scrolling. Scroll
+  `main` (e.g. `$('main').scrollTop = 0`). `resetPageShift()` undoes iOS keyboard shifts.
+- Inputs and selects: font-size ≥ 16px (stops zoom), `appearance: none`, fixed 48px height,
+  `min-width: 0` in grids. Native selects and date inputs otherwise size themselves differently.
+- SVG elements have no `.hidden` property: use `setAttribute('hidden', '')` / `removeAttribute`.
+- `accent-color` doesn't style range sliders on iOS. The macro sliders are custom-styled.
+- Charts are drawn at the card's real pixel width (no `preserveAspectRatio="none"`, which squashes
+  text) and redrawn on resize and when returning to Today.
+
+## Features (as of Dec 2026)
+
+**Today:** date switcher, calorie ring and macro bars, meals (Breakfast/Lunch/Dinner/Snacks), copy
+from another day, **Weight card**:
+- kg/lb toggle (stored in kg), change since last weigh-in.
+- Trend chart with grid lines, y-axis values and dates. Range chips 7D/14D/30D/90D/6M/1Y/All.
+- **Carrying**: saved items (phone, wallet…). Tick what's on the scale and it's subtracted.
+  `weighIns[date] = { scale, items }` keeps the raw reading. `weights[date]` is body weight.
+  New days start unticked.
+
+**Add:** meal picker, search (My Foods, history, bundled USDA SR Legacy), label scan (Claude vision
+with the user's own API key, or offline Tesseract), Manual entry, **Quick calories**, Recent,
+ground beef card (fat % model), My Foods, Meats & basics.
+- **Quick calories:** a calorie number with no macros (drinks). Entries are `basis: 'unit'` with
+  zero macros and `kcalOnly: true` (shown as "calories only"). It has drink preset chips, and the
+  user's own named items show up as chips.
+- **Containers (tare):** `mountTare()` adds a "Container" fold under every grams input (amount
+  sheet, manual entry, scan review, ground beef). Ticked containers are subtracted from the typed
+  scale reading. It's hidden for ml, units and portions. Ticks start empty each time.
+- Macro boxes show the Hebrew label words: Calories (אנרגיה), Protein (חלבונים),
+  Carbs (סך הפחמימות), Fat (סך השומנים).
+
+**Week tab:**
+- Weekly goal = daily kcal target × counted days. The checklist of days lets the user drop days
+  they didn't log. Past empty days start unticked. Overrides are in `weekInclude`.
+- Shows over/under on finished days, and a **catch-up kcal/day** for the days left (today
+  included), with a warning when it means more than a 25% cut.
+- The week start (Sun/Mon/Sat) is set in Settings. The default is Sunday.
+
+**Settings:**
+- Calories plus **linked macro sliders**: a % split that always totals 100, so the grams add up to
+  the calories (fat takes the rounding remainder).
+- Week start, scan engine and API key, scanner learning, backup export/import.
+
+## Data (localStorage, all keys prefixed `caltrack.`)
+
+| Key | Shape |
+|---|---|
+| `settings` | `{ targets: { kcal, protein, carbs, fat, split: { protein, carbs, fat } }, apiKey, ocrMode, lastBeefFat, weightUnit, weightRange, weekStart }` |
+| `foods` | My Foods `[{ id, name, basis, per100, portions?, unitName? }]` |
+| `log.YYYY-MM-DD` | entries `[{ id, time, meal, name, per100, basis, unit, grams, portion?, qty?, unitName?, kcalOnly?, kcal, protein, carbs, fat }]` (`grams` = g, ml or unit count) |
+| `weights` | `{ date: kg }` body weight (after carried items) |
+| `weighIns` | `{ date: { scale: kg, items: [{ id, name, kg }] } }` |
+| `carryItems` | `[{ id, name, kg }]` |
+| `containers` | `[{ id, name, g }]` |
+| `weekInclude` | `{ date: true \| false }` (missing = automatic) |
+| `learn` | scanner corrections |
+
+Export/import copies every `caltrack.*` key except the API key.
+
+## Open items and ideas
+
+- **WHOOP integration (proposed, not started).** WHOOP has an official OAuth API (cycles with
+  calories burned, strain, recovery, sleep, workouts). It needs one Netlify Function to hold the
+  client secret and proxy calls, because the browser can't keep the secret and likely can't call
+  the API directly. The user would register an app at developer.whoop.com and put the client
+  ID/secret in Netlify environment variables. Still waiting on the user to choose: show burned
+  calories only, or also raise the daily target. Apple Health isn't an option: a web app can't
+  read HealthKit.
+- Option offered, not built: have Today's ring use the Week tab's adjusted (catch-up) target.
+- The Container section in the **scan review** sheet is untested end-to-end: it needs a real
+  label photo. Same component as the tested sheets.
+- The iPhone scrolling fix (Dec 22) was verified in Chromium only. Ask the user whether it's fixed on
+  the phone.

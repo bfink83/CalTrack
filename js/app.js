@@ -1173,7 +1173,9 @@ function foodEditor({ food = null, entryId = null } = {}) {
         const unit = food.basis === 'unit' ? 'unit' : food.basis === '100ml' ? 'ml' : 'g';
         const sameKind = (e.unit || 'g') === unit || (!e.per100 && unit === 'unit');
         const grams = sameKind ? e.grams || 1 : unit === 'unit' ? 1 : 100;
-        updateEntry(entryId, { ...makeEntry(food, { grams, portion: sameKind ? e.portion : null, qty: sameKind ? e.qty : null }), meal: e.meal });
+        // A calories-only entry stays that way unless macros were filled in.
+        const kcalOnly = Boolean(e.kcalOnly) && !(food.per100.protein || food.per100.carbs || food.per100.fat);
+        updateEntry(entryId, { ...makeEntry(food, { grams, portion: sameKind ? e.portion : null, qty: sameKind ? e.qty : null }), meal: e.meal, kcalOnly });
       }
       toast('Entry updated');
     } else {
