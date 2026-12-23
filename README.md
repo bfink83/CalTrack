@@ -25,14 +25,16 @@ When you fix a scanned number before saving, the app remembers it: the same prod
 The search box on **Add** looks through your saved foods, everything you've logged before, and the full USDA SR Legacy database (7,000+ foods), which is bundled in `data/usda-sr.json`. That makes it free with no API key, and it works offline. To rebuild the database, see `tools/build_usda.py`.
 
 ## Meals and copying
-Entries are grouped into Breakfast / Lunch / Dinner / Snacks. Copy single items or whole meals from any earlier day, and copies stay editable.
+Entries are grouped into Breakfast / Lunch / Dinner / Snacks. Copy single items or whole meals from any other day, and copies stay editable.
+
+**Planning ahead:** on Today, tap › to go to tomorrow and beyond. Add or copy meals there, and use **Adjust** to change that day's calories in advance. Tap the date to come back to today. When the day arrives, planned meals count as eaten, so change or delete anything you didn't have. The Week tab can go to future weeks too. It shows planned calories separately from what you've eaten.
 
 See `PLAN.md` for the design and data sources.
 
 ## Targets
 In Settings, set daily calories, then use the three sliders to split them between protein, carbs and fat. The split always totals 100%, so the gram targets add up to the calorie target (protein and carbs count 4 kcal/g, fat 9).
 
-**One-day changes:** on Today, tap **Adjust** next to the calories to raise or lower that day's target, for example after a workout. The macro goals scale with it at the same % split. Other days keep the usual target. The Week tab uses each day's own target.
+**One-day changes:** on Today, tap **Adjust** next to the calories to raise or lower that day's target, for example after a workout. The macro goals scale with it at the same % split. Other days keep the usual target. It works for future days too. The Week tab uses each day's own target.
 
 ## Hebrew label words
 The macro boxes on manual entry and scan review show the Hebrew row name in parentheses: Calories (אנרגיה), Protein (חלבונים), Carbs (סך הפחמימות), Fat (סך השומנים).
