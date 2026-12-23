@@ -79,7 +79,8 @@ export function getCarryItems() { return get('carryItems', []); }
 export function saveCarryItems(list) { set('carryItems', list); }
 
 /**
- * What the scale read and what was carried, per day: { date: { scale: kg, items: [{ id, name, kg }] } }.
+ * What the scale read and what was carried, per day: { date: { scale: kg, items: [{ id, name, kg }], time? } }.
+ * time is the local 'HH:MM' of the weigh-in; days logged before times were kept, or filled in later, have none.
  * Items are copied in so editing or removing an item later doesn't change past days.
  * The body weight (scale minus items) is what goes in getWeights().
  */

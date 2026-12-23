@@ -148,6 +148,15 @@ const W_RANGES = [
   { id: '365', days: 365, long: 'Last year' },
   { id: 'all', days: 0, long: 'All time' },
 ];
+/** 'HH:MM' → "7:42 AM" or "07:42", whichever the phone uses. */
+const timeText = (hm) => {
+  const [h, m] = hm.split(':').map(Number);
+  return new Date(2000, 0, 1, h, m).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+};
+const timeNow = () => {
+  const t = new Date();
+  return `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
+};
 const shortDate = (key) => {
   const [yy, mm, dd] = key.split('-').map(Number);
   return new Date(yy, mm - 1, dd).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: yy === new Date().getFullYear() ? undefined : 'numeric' });
@@ -168,7 +177,7 @@ function drawWeightTip() {
   const thisYear = p.date.slice(0, 4) === String(new Date().getFullYear());
   const day = keyToDate(p.date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: thisYear ? undefined : 'numeric' });
   g.innerHTML = `<circle class="pick" cx="${p.x}" cy="${p.y}" r="5.5" /><rect rx="10" />
-    <text class="tip-w">${esc(p.text)}</text><text class="tip-d">${esc(day)}</text>`;
+    <text class="tip-w">${esc(p.text)}</text><text class="tip-d">${esc(p.time ? `${day} · ${timeText(p.time)}` : day)}</text>`;
   const [wText, dText] = $$('text', g);
   const w = Math.max(wText.getBBox().width, dText.getBBox().width) + 22;
   const h = 44;
@@ -216,6 +225,9 @@ function renderWeight() {
   const scale = kg ? weighIn?.scale ?? kg : 0;
   if (document.activeElement !== input) input.value = scale ? wFmt(scale) : '';
   renderCarry(kg, scale, unit);
+  $('#wTimeRow').hidden = !kg;
+  $('#wTimeText').textContent = weighIn?.time ? timeText(weighIn.time) : 'Add time';
+  if (document.activeElement !== $('#wTime')) $('#wTime').value = weighIn?.time || '';
 
   // Change since the previous weigh-in before this day.
   const prev = dates.filter((d) => d < viewDate).pop();
@@ -283,7 +295,8 @@ function renderWeight() {
         : dots ? `<circle cx="${x}" cy="${yv}" r="3" />` : '')).join('') +
       '<g id="wTip"></g>';
     spark.removeAttribute('hidden');
-    wChart = { W, id: `${viewDate}|${range.id}`, pts: pts.map((k, i) => ({ date: k, x: X(k), y: Y(vals[i]), text: `${vals[i].toFixed(1)} ${unit}` })) };
+    const weighIns = store.getWeighIns();
+    wChart = { W, id: `${viewDate}|${range.id}`, pts: pts.map((k, i) => ({ date: k, x: X(k), y: Y(vals[i]), text: `${vals[i].toFixed(1)} ${unit}`, time: weighIns[k]?.time })) };
     drawWeightTip();
     const change = Math.round((vals[vals.length - 1] - vals[0]) * 10) / 10;
     const changeTxt = `${change > 0 ? '+' : change < 0 ? '−' : '±'}${Math.abs(change).toFixed(1)}`;
@@ -328,8 +341,11 @@ function carryRows() {
 }
 const carriedKg = (items) => items.reduce((a, i) => a + i.kg, 0);
 
-/** Save the day from a scale reading and the ticked items. scaleKg 0 clears the day. */
-function saveWeighIn(scaleKg, ids) {
+/**
+ * Save the day from a scale reading and the ticked items. scaleKg 0 clears the day.
+ * The day keeps the time it already has unless a new one ('HH:MM') is given.
+ */
+function saveWeighIn(scaleKg, ids, time = store.getWeighIns()[viewDate]?.time) {
   if (!(scaleKg > 0)) {
     store.setWeight(viewDate, 0);
     store.setWeighIn(viewDate, null);
@@ -341,7 +357,7 @@ function saveWeighIn(scaleKg, ids) {
     toast('Carried items weigh more than the scale reading');
     return false;
   }
-  store.setWeighIn(viewDate, items.length ? { scale: Math.round(scaleKg * 1000) / 1000, items } : null);
+  store.setWeighIn(viewDate, { scale: Math.round(scaleKg * 1000) / 1000, items, ...(time ? { time } : {}) });
   store.setWeight(viewDate, net);
   pendingCarry = { date: viewDate, ids: new Set(ids) };
   return true;
@@ -413,13 +429,27 @@ $('#wItemKg').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.pr
 
 $('#wInput').addEventListener('change', (e) => {
   const v = num(e.target.value);
-  if (!saveWeighIn(v > 0 ? fromUnit(v) : 0, checkedCarry())) return;
+  // A reading typed today was taken now. For a past day the time isn't known, so it's left alone.
+  const time = viewDate === store.todayKey() ? timeNow() : undefined;
+  if (!saveWeighIn(v > 0 ? fromUnit(v) : 0, checkedCarry(), time)) return;
   renderWeight();
   const kg = store.getWeights()[viewDate];
-  const scale = store.getWeighIns()[viewDate]?.scale;
+  const carried = store.getWeighIns()[viewDate]?.items.length;
   toast(!kg ? 'Weight cleared'
-    : scale ? `Saved ${wFmt(kg)} ${settings.weightUnit === 'lb' ? 'lb' : 'kg'} body weight for ${dateText(viewDate)}`
+    : carried ? `Saved ${wFmt(kg)} ${settings.weightUnit === 'lb' ? 'lb' : 'kg'} body weight for ${dateText(viewDate)}`
     : `Weight saved for ${dateText(viewDate)}`);
+});
+$('#wTime').addEventListener('change', (e) => {
+  const kg = store.getWeights()[viewDate];
+  if (!kg) return;
+  const { time, ...rec } = store.getWeighIns()[viewDate] || { scale: kg, items: [] };
+  store.setWeighIn(viewDate, e.target.value ? { ...rec, time: e.target.value } : rec);
+  renderWeight();
+});
+// Phones open their time wheel on tap; desktop browsers only do so from the (invisible) clock icon.
+$('#wTime').addEventListener('click', (e) => {
+  if (!matchMedia('(hover: hover)').matches) return;
+  try { e.target.showPicker(); } catch { /* not supported: type the time */ }
 });
 $('#wInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
 $$('#wUnitSeg .seg-btn').forEach((b) => b.addEventListener('click', () => {

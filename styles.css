@@ -375,6 +375,17 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 2px 0 10
 .w-range .chip { flex: 1; min-width: 0; padding: 6px 0; min-height: 34px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .w-range .chip.on { color: var(--text); }
 
+/* weigh-in time: our own text, with the native time input invisible on top to open the picker */
+.w-time { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; min-height: 44px; font-size: 15px; color: var(--muted); }
+.w-time[hidden] { display: none; }
+.w-time-pick { position: relative; display: flex; align-items: center; min-height: 36px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--line); }
+.w-time-pick:focus-within { outline: 2px solid var(--accent); outline-offset: -1px; }
+.w-time-pick b { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+.w-time-pick input {
+  position: absolute; inset: 0; width: 100%; height: 100%; min-width: 0; margin: 0; padding: 0; border: 0;
+  opacity: 0; font-size: 16px; -webkit-appearance: none; appearance: none; cursor: pointer;
+}
+
 /* carried items on the weight card */
 .w-net { margin: 8px 0 0; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .w-net b { color: var(--text); }

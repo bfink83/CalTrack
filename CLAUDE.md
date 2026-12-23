@@ -45,8 +45,10 @@ from another day, **Weight card**:
 - Trend chart with grid lines, y-axis values and dates. Range chips 7D/14D/30D/90D/6M/1Y/All.
   Tapping the chart shows a bubble with the date and weight of the nearest weigh-in.
 - **Carrying**: saved items (phone, wallet…). Tick what's on the scale and it's subtracted.
-  `weighIns[date] = { scale, items }` keeps the raw reading. `weights[date]` is body weight.
+  `weighIns[date] = { scale, items, time? }` keeps the raw reading. `weights[date]` is body weight.
   New days start unticked.
+- **Weigh-in time**: typing a reading for today stamps the current time (retyping restamps it).
+  Past days get none until the user adds one. It shows in the card and the chart bubble.
 
 **Add:** meal picker, search (My Foods, history, bundled USDA SR Legacy), label scan (Claude vision
 with the user's own API key, or offline Tesseract), Manual entry, **Quick calories**, Recent,
@@ -80,7 +82,7 @@ ground beef card (fat % model), My Foods, Meats & basics.
 | `foods` | My Foods `[{ id, name, basis, per100, portions?, unitName? }]` |
 | `log.YYYY-MM-DD` | entries `[{ id, time, meal, name, per100, basis, unit, grams, portion?, qty?, unitName?, kcalOnly?, kcal, protein, carbs, fat }]` (`grams` = g, ml or unit count) |
 | `weights` | `{ date: kg }` body weight (after carried items) |
-| `weighIns` | `{ date: { scale: kg, items: [{ id, name, kg }] } }` |
+| `weighIns` | `{ date: { scale: kg, items: [{ id, name, kg }], time? } }` (`time` = local `HH:MM`; missing on older days) |
 | `carryItems` | `[{ id, name, kg }]` |
 | `containers` | `[{ id, name, g }]` |
 | `weekInclude` | `{ date: true \| false }` (missing = automatic) |
