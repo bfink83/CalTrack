@@ -153,6 +153,53 @@ const shortDate = (key) => {
   return new Date(yy, mm - 1, dd).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: yy === new Date().getFullYear() ? undefined : 'numeric' });
 };
 
+// Tapped point on the trend chart. The bubble belongs to one view of the chart (day + range).
+let wChart = null; // geometry of the chart as last drawn
+let wTip = null; // { date, id }
+function drawWeightTip() {
+  const g = $('#wTip');
+  if (!g) return;
+  const p = wTip && wTip.id === wChart.id && wChart.pts.find((q) => q.date === wTip.date);
+  if (!p) {
+    wTip = null;
+    g.innerHTML = '';
+    return;
+  }
+  const thisYear = p.date.slice(0, 4) === String(new Date().getFullYear());
+  const day = keyToDate(p.date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: thisYear ? undefined : 'numeric' });
+  g.innerHTML = `<circle class="pick" cx="${p.x}" cy="${p.y}" r="5.5" /><rect rx="10" />
+    <text class="tip-w">${esc(p.text)}</text><text class="tip-d">${esc(day)}</text>`;
+  const [wText, dText] = $$('text', g);
+  const w = Math.max(wText.getBBox().width, dText.getBBox().width) + 22;
+  const h = 44;
+  const gap = 12;
+  // Centred above the point, clear of the finger and the line; it may overlap the row above the chart.
+  const left = Math.min(Math.max(p.x - w / 2, 0), wChart.W - w);
+  const top = p.y - gap - h;
+  const box = $('rect', g);
+  for (const [k, v] of Object.entries({ x: left, y: top, width: w, height: h })) box.setAttribute(k, v);
+  wText.setAttribute('x', left + w / 2);
+  wText.setAttribute('y', top + 19);
+  dText.setAttribute('x', left + w / 2);
+  dText.setAttribute('y', top + 35);
+}
+$('#wSpark').addEventListener('click', (e) => {
+  if (!wChart) return;
+  // Dots are too small for a finger, so take the weigh-in nearest the tap (left to right).
+  const r = $('#wSpark').getBoundingClientRect();
+  const x = (e.clientX - r.left) * (wChart.W / r.width);
+  const near = wChart.pts.reduce((a, b) => (Math.abs(b.x - x) < Math.abs(a.x - x) ? b : a));
+  const same = wTip?.date === near.date;
+  wTip = !same && Math.abs(near.x - x) <= 30 ? { date: near.date, id: wChart.id } : null;
+  drawWeightTip();
+});
+// pointerdown, because iOS doesn't send clicks for taps on plain page areas.
+document.addEventListener('pointerdown', (e) => {
+  if (!wTip || $('#wSpark').contains(e.target)) return;
+  wTip = null;
+  drawWeightTip();
+});
+
 function renderWeight() {
   const unit = settings.weightUnit === 'lb' ? 'lb' : 'kg';
   const weights = store.getWeights();
@@ -233,8 +280,11 @@ function renderWeight() {
       `<polyline points="${xy.map((p) => p.join(',')).join(' ')}" />` +
       xy.map(([x, yv], i) => (pts[i] === viewDate
         ? `<circle cx="${x}" cy="${yv}" r="4.5" class="now" />`
-        : dots ? `<circle cx="${x}" cy="${yv}" r="3" />` : '')).join('');
+        : dots ? `<circle cx="${x}" cy="${yv}" r="3" />` : '')).join('') +
+      '<g id="wTip"></g>';
     spark.removeAttribute('hidden');
+    wChart = { W, id: `${viewDate}|${range.id}`, pts: pts.map((k, i) => ({ date: k, x: X(k), y: Y(vals[i]), text: `${vals[i].toFixed(1)} ${unit}` })) };
+    drawWeightTip();
     const change = Math.round((vals[vals.length - 1] - vals[0]) * 10) / 10;
     const changeTxt = `${change > 0 ? '+' : change < 0 ? '−' : '±'}${Math.abs(change).toFixed(1)}`;
     const wkStart = store.todayKey(new Date(y, m - 1, d - 6));
@@ -244,6 +294,7 @@ function renderWeight() {
   } else {
     spark.setAttribute('hidden', '');
     spark.innerHTML = '';
+    wChart = null;
     foot.textContent = !dates.length
       ? 'Log your weight each day to see the trend.'
       : past.length >= 2 ? `Fewer than 2 weigh-ins in the ${range.long.toLowerCase()}. Pick a longer range.` : '';

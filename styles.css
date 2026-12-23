@@ -362,6 +362,13 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 2px 0 10
 .w-spark polyline { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .w-spark circle { fill: var(--accent); }
 .w-spark circle.now { fill: var(--card); stroke: var(--accent); stroke-width: 2; }
+.w-spark { cursor: pointer; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; touch-action: manipulation; }
+.w-spark circle.pick { stroke: var(--card); stroke-width: 2; }
+.w-spark rect { fill: var(--text); }
+.w-spark #wTip { pointer-events: none; }
+.w-spark #wTip text { fill: var(--card); text-anchor: middle; }
+.w-spark #wTip .tip-w { font-size: 15px; font-weight: 700; }
+.w-spark #wTip .tip-d { font-size: 12px; opacity: .8; }
 .w-foot { margin: 8px 0 0; font-variant-numeric: tabular-nums; }
 .w-foot:empty { display: none; }
 .w-range { display: flex; gap: 4px; margin-top: 10px; }

@@ -43,6 +43,7 @@ this file. Where they disagree, this file is current.
 from another day, **Weight card**:
 - kg/lb toggle (stored in kg), change since last weigh-in.
 - Trend chart with grid lines, y-axis values and dates. Range chips 7D/14D/30D/90D/6M/1Y/All.
+  Tapping the chart shows a bubble with the date and weight of the nearest weigh-in.
 - **Carrying**: saved items (phone, wallet…). Tick what's on the scale and it's subtracted.
   `weighIns[date] = { scale, items }` keeps the raw reading. `weights[date]` is body weight.
   New days start unticked.

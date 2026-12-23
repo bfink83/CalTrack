@@ -36,7 +36,7 @@ In Settings, set daily calories, then use the three sliders to split them betwee
 The macro boxes on manual entry and scan review show the Hebrew row name in parentheses: Calories (אנרגיה), Protein (חלבונים), Carbs (סך הפחמימות), Fat (סך השומנים).
 
 ## Weight
-The **Weight** card on Today logs your body weight for the day you're viewing (use ‹ › to fill in past days). Switch between kg and lb at any time; weights are stored in kg and converted for display. The card shows the change since your last weigh-in, a trend line (pick 7 days, 14 days, 30 days, 90 days, 6 months, 1 year or all time) with the change over that range, and a 7-day average. Clear the box to remove that day's weight. Weights are included in Export/Import.
+The **Weight** card on Today logs your body weight for the day you're viewing (use ‹ › to fill in past days). Switch between kg and lb at any time; weights are stored in kg and converted for display. The card shows the change since your last weigh-in, a trend line (pick 7 days, 14 days, 30 days, 90 days, 6 months, 1 year or all time) with the change over that range, and a 7-day average. Tap a point on the chart to see its date and weight. Clear the box to remove that day's weight. Weights are included in Export/Import.
 
 **Carrying:** under the weight box, save things you sometimes weigh in with (phone, wallet, shoes…) and their weight. Tick the ones you have on the scale and type the scale reading. The app saves your body weight with those items taken off, and shows the math under the box. Ticking or unticking later recalculates that day. New days start with nothing ticked. Removing an item does not change days already logged.
 
