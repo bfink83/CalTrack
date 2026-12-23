@@ -39,7 +39,7 @@ this file. Where they disagree, this file is current.
 
 ## Features (as of Dec 2026)
 
-**Today:** date switcher, calorie ring and macro bars, **Adjust** (one-day target change: `targetsFor(date)`
+**Today:** date switcher (past and future days), calorie ring and macro bars, **Adjust** (one-day target change: `targetsFor(date)`
 is the target to use anywhere a day is involved; macros keep the % split), meals (Breakfast/Lunch/Dinner/Snacks), copy
 from another day, **Weight card**:
 - kg/lb toggle (stored in kg), change since last weigh-in.
@@ -50,6 +50,10 @@ from another day, **Weight card**:
   New days start unticked.
 - **Weigh-in time**: typing a reading for today stamps the current time (retyping restamps it).
   Past days get none until the user adds one. It shows in the card and the chart bubble.
+
+**Planning ahead:** future days work like any other day: entries, Adjust, copy. The weight card is hidden there.
+Planned entries are ordinary log entries with no flag, so they count as eaten once their date arrives.
+Reopening the app on a new day leaves a future day and returns to Today.
 
 **Add:** meal picker, search (My Foods, history, bundled USDA SR Legacy), label scan (Claude vision
 with the user's own API key, or offline Tesseract), Manual entry, **Quick calories**, Recent,
@@ -67,6 +71,8 @@ ground beef card (fat % model), My Foods, Meats & basics.
 - Weekly goal = sum of the counted days' own targets (usual target ± `dayAdjust`). Catch-up is an equal
   shift on every day left, so an adjusted day keeps its change. The checklist of days lets the user drop days
   they didn't log. Past empty days start unticked. Overrides are in `weekInclude`.
+- Goes to future weeks. Entries on future days show as "planned" and stay out of Eaten, Left and the
+  catch-up number.
 - Shows over/under on finished days, and a **catch-up kcal/day** for the days left (today
   included), with a warning when it means more than a 25% cut.
 - The week start (Sun/Mon/Sat) is set in Settings. The default is Sunday.

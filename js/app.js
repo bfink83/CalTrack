@@ -8,6 +8,7 @@ import { applyLearning, recordCorrection, learnStats, resetLearning } from './le
 let settings = store.getSettings();
 let viewDate = store.todayKey();
 let followToday = true;
+let lastToday = viewDate; // the calendar day at the last check, to notice when a new day starts
 let beefState = 'raw';
 
 const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
@@ -81,18 +82,23 @@ $('#dateLabel').addEventListener('click', () => {
   renderAll();
 });
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && followToday && viewDate !== store.todayKey()) {
-    viewDate = store.todayKey();
-    renderAll();
+  const today = store.todayKey();
+  if (document.hidden || today === lastToday) return;
+  // New day since the app was last open. Leave a day that was being planned, so meals aren't
+  // logged to it by mistake; a past day stays open.
+  if (followToday || viewDate > lastToday) {
+    viewDate = today;
+    followToday = true;
   }
+  lastToday = today;
+  renderAll();
 });
 
 function dateText(key) {
   const today = store.todayKey();
-  const y = new Date();
-  y.setDate(y.getDate() - 1);
   if (key === today) return 'Today';
-  if (key === store.todayKey(y)) return 'Yesterday';
+  if (key === dayBefore(today)) return 'Yesterday';
+  if (dayBefore(key) === today) return 'Tomorrow';
   const [yy, mm, dd] = key.split('-').map(Number);
   return new Date(yy, mm - 1, dd).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 }
@@ -100,6 +106,8 @@ function dayBefore(key) {
   const [y, m, d] = key.split('-').map(Number);
   return store.todayKey(new Date(y, m - 1, d - 1));
 }
+
+const isFuture = (key) => key > store.todayKey();
 
 // ---------- today view ------------------------------------------------------
 const RING_C = 2 * Math.PI * 52;
@@ -459,9 +467,10 @@ $$('#wUnitSeg .seg-btn').forEach((b) => b.addEventListener('click', () => {
 }));
 
 function renderToday() {
+  const planning = isFuture(viewDate);
+  $('.card.weight').hidden = planning; // no weigh-ins ahead of time
   renderWeight();
   $('#dateLabel').textContent = dateText(viewDate);
-  $('#nextDay').disabled = viewDate >= store.todayKey();
 
   const entries = store.getLog(viewDate);
   const t = totals(entries);
@@ -503,6 +512,7 @@ function renderToday() {
     </section>`;
   }).join('');
   $('#emptyLog').hidden = entries.length > 0;
+  $('#emptyLogText').textContent = planning ? 'Nothing planned yet.' : 'Nothing logged yet.';
   $$('#meals li').forEach((li) => li.addEventListener('click', () => editEntrySheet(li.dataset.id)));
   $$('#meals .meal').forEach((sec) => {
     const meal = sec.dataset.meal;
@@ -573,7 +583,7 @@ function addEntry(entry, { date = viewDate, quiet = false } = {}) {
   entries.push({ ...entry, id: store.uid(), time: Date.now(), meal });
   store.saveLog(date, entries);
   renderToday();
-  if (!quiet) toast(`Logged ${entry.name} · ${Math.round(entry.kcal)} kcal → ${meal}`);
+  if (!quiet) toast(`${isFuture(date) ? 'Planned' : 'Logged'} ${entry.name} · ${Math.round(entry.kcal)} kcal → ${meal}`);
 }
 
 function updateEntry(id, patch) {
@@ -735,7 +745,7 @@ function openFood(f) {
 function renderAdd() {
   const addingTo = $('#addingTo');
   addingTo.hidden = viewDate === store.todayKey();
-  addingTo.textContent = `Adding to ${dateText(viewDate)}`;
+  addingTo.textContent = `${isFuture(viewDate) ? 'Planning' : 'Adding to'} ${dateText(viewDate)}`;
   $$('#mealSeg .seg-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.meal === currentMeal);
     b.setAttribute('aria-checked', b.dataset.meal === currentMeal);
@@ -1338,13 +1348,15 @@ $('#manualBtn2').addEventListener('click', () => {
 
 /** Copy single items or whole meals from another day into the day being viewed. */
 function copySheet(fromDate = dayBefore(viewDate)) {
-  const recentDays = store.logDates().filter((d) => d !== viewDate && store.getLog(d).length).slice(0, 7);
+  // Days up to the one being viewed (or today), so meals planned further ahead don't push out recent days.
+  const latest = isFuture(viewDate) ? viewDate : store.todayKey();
+  const recentDays = store.logDates().filter((d) => d !== viewDate && d <= latest && store.getLog(d).length).slice(0, 7);
   const root = openSheet(`
     <h3>Copy from another day</h3>
     <p class="sub">Into ${esc(dateText(viewDate))}. Copies are separate entries — change their amounts afterwards without touching the original day.</p>
     ${recentDays.length ? `<div class="chips">${recentDays.map((d) => `<button class="chip${d === fromDate ? ' on' : ''}" type="button" data-d="${d}">${esc(dateText(d))}</button>`).join('')}</div>` : ''}
     <div class="field-row">
-      <label class="field"><span>From day</span><input type="date" id="cpDate" value="${fromDate}" max="${store.todayKey()}" /></label>
+      <label class="field"><span>From day</span><input type="date" id="cpDate" value="${fromDate}" /></label>
       <label class="field"><span>Put into</span><select id="cpMeal"><option value="">Same meal</option>${MEALS.map((m) => `<option>${m}</option>`).join('')}</select></label>
     </div>
     <div id="cpList"></div>
@@ -1813,7 +1825,8 @@ function reviewSheet({ prefill, photo, fromScan = false }) {
 // Weekly goal = the calorie targets of the days you count, added up (a day adjusted on Today
 // brings its own target). Over/under so far is
 // spread across the counted days that are left, so one big day can be evened out.
-let weekOffset = 0; // 0 = this week, -1 = last week, …
+// Meals planned for days ahead are shown as planned; they count as eaten once their day comes.
+let weekOffset = 0; // 0 = this week, -1 = last week, 1 = next week, …
 const keyToDate = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
 const kcalFmt = (n) => Math.round(n).toLocaleString();
 const signed = (n) => `${n > 0 ? '+' : n < 0 ? '−' : '±'}${kcalFmt(Math.abs(n))}`;
@@ -1838,7 +1851,8 @@ function weekData() {
   });
   const counted = days.filter((d) => d.on);
   const goal = counted.reduce((a, d) => a + d.target, 0);
-  const eaten = counted.reduce((a, d) => a + d.kcal, 0);
+  const eaten = counted.reduce((a, d) => a + (d.when === 'future' ? 0 : d.kcal), 0);
+  const planned = counted.reduce((a, d) => a + (d.when === 'future' ? d.kcal : 0), 0);
   const past = counted.filter((d) => d.when === 'past');
   const pastDiff = past.reduce((a, d) => a + d.kcal - d.target, 0);
   const ahead = counted.filter((d) => d.when !== 'past'); // today + rest of week
@@ -1850,7 +1864,7 @@ function weekData() {
   const planTarget = ahead.length && !mixed ? ahead[0].target : target;
   const perDay = shift == null ? null : planTarget + shift;
   const adjusted = counted.filter((d) => d.target !== target).length;
-  return { days, counted, goal, eaten, past, pastDiff, ahead, perDay, planTarget, mixed, aimFor, adjusted, target, today };
+  return { days, counted, goal, eaten, planned, past, pastDiff, ahead, perDay, planTarget, mixed, aimFor, adjusted, target, today };
 }
 
 function renderWeek() {
@@ -1858,9 +1872,8 @@ function renderWeek() {
   const first = keyToDate(w.days[0].k);
   const last = keyToDate(w.days[6].k);
   const range = `${first.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – ${last.toLocaleDateString(undefined, { month: first.getMonth() === last.getMonth() ? undefined : 'short', day: 'numeric' })}`;
-  $('#wkLabel').textContent = weekOffset === 0 ? 'This week' : weekOffset === -1 ? 'Last week' : range;
+  $('#wkLabel').textContent = weekOffset === 0 ? 'This week' : weekOffset === -1 ? 'Last week' : weekOffset === 1 ? 'Next week' : range;
   $('#wkLabel').title = range;
-  $('#wkNext').disabled = weekOffset >= 0;
 
   const left = w.goal - w.eaten;
   $('#wkEaten').textContent = kcalFmt(w.eaten);
@@ -1879,6 +1892,7 @@ function renderWeek() {
     bal.innerHTML = `${w.ahead.length ? 'So far' : 'For the week'}: <b class="${d > 0 ? 'over' : 'under'}">${kcalFmt(Math.abs(d))} kcal ${d > 0 ? 'over' : d < 0 ? 'under' : 'on target'}</b> across ${w.past.length} finished day${w.past.length === 1 ? '' : 's'}.`;
   } else if (w.adjusted) bal.textContent = `Week goal is ${kcalFmt(w.goal)} across ${w.counted.length} day${w.counted.length === 1 ? '' : 's'}, including your adjusted day${w.adjusted === 1 ? '' : 's'}. No finished days yet.`;
   else bal.textContent = `Week goal is ${kcalFmt(w.target)} × ${w.counted.length} day${w.counted.length === 1 ? '' : 's'}. No finished days yet.`;
+  if (w.planned) bal.insertAdjacentHTML('beforeend', ` <b>${kcalFmt(w.planned)} kcal planned</b> for the days ahead, not counted as eaten yet.`);
 
   const plan = $('#wkPlan');
   if (w.perDay != null && w.past.length) {
@@ -1899,9 +1913,10 @@ function renderWeek() {
     const dt = keyToDate(d.k);
     const name = d.when === 'today' ? 'Today' : dt.toLocaleDateString(undefined, { weekday: 'long' });
     let sub;
-    if (!d.on) sub = d.logged ? `${kcalFmt(d.kcal)} kcal · not counted` : d.when === 'future' ? 'Not counted' : 'Nothing logged · not counted';
+    if (!d.on) sub = d.logged ? `${kcalFmt(d.kcal)} kcal ${d.when === 'future' ? 'planned ' : ''}· not counted` : d.when === 'future' ? 'Not counted' : 'Nothing logged · not counted';
     else if (d.when === 'past') sub = d.logged ? `${signed(d.kcal - d.target)} vs ${kcalFmt(d.target)}` : 'Nothing logged';
     else if (d.when === 'today') sub = w.past.length ? `${kcalFmt(d.kcal)} of ${kcalFmt(w.aimFor(d))} (catch-up)` : `${kcalFmt(d.kcal)} of ${kcalFmt(d.target)}`;
+    else if (d.logged) sub = `Planned ${kcalFmt(d.kcal)} of ${kcalFmt(w.aimFor(d))}${w.past.length ? ' (catch-up)' : ''}`;
     else sub = w.past.length ? `Aim for about ${kcalFmt(w.aimFor(d))}` : `Goal ${kcalFmt(d.target)}`;
     if (d.on && d.target !== w.target) sub += ` · ${signed(d.target - w.target)} adjusted`;
     const over = d.on && d.when === 'past' && d.logged && d.kcal > d.target;
@@ -1940,7 +1955,7 @@ $('#wkDays').addEventListener('click', (e) => {
   }
 });
 $('#wkPrev').addEventListener('click', () => { weekOffset -= 1; renderWeek(); });
-$('#wkNext').addEventListener('click', () => { weekOffset = Math.min(0, weekOffset + 1); renderWeek(); });
+$('#wkNext').addEventListener('click', () => { weekOffset += 1; renderWeek(); });
 $('#wkLabel').addEventListener('click', () => { weekOffset = 0; renderWeek(); });
 
 // ---------- settings --------------------------------------------------------
