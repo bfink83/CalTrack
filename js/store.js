@@ -70,6 +70,17 @@ export function setWeight(date, kg) {
 export function getWeekInclude() { return get('weekInclude', {}); }
 export function setWeekInclude(date, on) { set('weekInclude', { ...getWeekInclude(), [date]: on }); }
 
+/**
+ * Per-day change to the calorie target (extra activity, a rest day…): { date: ±kcal }.
+ * Kept as a difference, so it still applies if the usual target in Settings changes. Missing = usual target.
+ */
+export function getDayAdjust() { return get('dayAdjust', {}); }
+export function setDayAdjust(date, kcal) {
+  const { [date]: _old, ...out } = getDayAdjust();
+  if (kcal) out[date] = kcal;
+  set('dayAdjust', out);
+}
+
 /** Bowls, plates and boxes you weigh food in: [{ id, name, g }]. */
 export function getContainers() { return get('containers', []); }
 export function saveContainers(list) { set('containers', list); }
