@@ -39,7 +39,8 @@ this file. Where they disagree, this file is current.
 
 ## Features (as of Dec 2026)
 
-**Today:** date switcher, calorie ring and macro bars, meals (Breakfast/Lunch/Dinner/Snacks), copy
+**Today:** date switcher, calorie ring and macro bars, **Adjust** (one-day target change: `targetsFor(date)`
+is the target to use anywhere a day is involved; macros keep the % split), meals (Breakfast/Lunch/Dinner/Snacks), copy
 from another day, **Weight card**:
 - kg/lb toggle (stored in kg), change since last weigh-in.
 - Trend chart with grid lines, y-axis values and dates. Range chips 7D/14D/30D/90D/6M/1Y/All.
@@ -63,7 +64,8 @@ ground beef card (fat % model), My Foods, Meats & basics.
   Carbs (סך הפחמימות), Fat (סך השומנים).
 
 **Week tab:**
-- Weekly goal = daily kcal target × counted days. The checklist of days lets the user drop days
+- Weekly goal = sum of the counted days' own targets (usual target ± `dayAdjust`). Catch-up is an equal
+  shift on every day left, so an adjusted day keeps its change. The checklist of days lets the user drop days
   they didn't log. Past empty days start unticked. Overrides are in `weekInclude`.
 - Shows over/under on finished days, and a **catch-up kcal/day** for the days left (today
   included), with a warning when it means more than a 25% cut.
@@ -85,6 +87,7 @@ ground beef card (fat % model), My Foods, Meats & basics.
 | `weighIns` | `{ date: { scale: kg, items: [{ id, name, kg }], time? } }` (`time` = local `HH:MM`; missing on older days) |
 | `carryItems` | `[{ id, name, kg }]` |
 | `containers` | `[{ id, name, g }]` |
+| `dayAdjust` | `{ date: ±kcal }` change vs the usual target (missing = none). WHOOP could write here later |
 | `weekInclude` | `{ date: true \| false }` (missing = automatic) |
 | `learn` | scanner corrections |
 

@@ -465,7 +465,11 @@ function renderToday() {
 
   const entries = store.getLog(viewDate);
   const t = totals(entries);
-  const tg = settings.targets;
+  const tg = targetsFor(viewDate);
+  const adj = tg.kcal - settings.targets.kcal;
+  $('#adjustBtn').textContent = adj ? signed(adj) : 'Adjust';
+  $('#adjustBtn').classList.toggle('on', adj !== 0);
+  $('#adjustBtn').setAttribute('aria-label', adj ? `Target adjusted by ${signed(adj)} kcal. Change it` : "Adjust this day's target");
 
   const left = Math.round(tg.kcal - t.kcal);
   $('#kcalLeft').textContent = Math.abs(left).toLocaleString();
@@ -512,6 +516,55 @@ function renderToday() {
     });
   });
 }
+
+// ---------- target for one day ----------------------------------------------
+/** Calories and macro grams for a date: the usual targets plus that day's adjustment, at the same % split. */
+function targetsFor(date) {
+  const adj = store.getDayAdjust()[date] || 0;
+  if (!adj) return settings.targets;
+  const kcal = Math.max(0, settings.targets.kcal + adj);
+  return { kcal, ...gramsFor(kcal, currentSplit()) };
+}
+
+function adjustSheet() {
+  const date = viewDate;
+  const usual = settings.targets.kcal;
+  const start = targetsFor(date).kcal;
+  const root = openSheet(`
+    <h3>Adjust target</h3>
+    <p class="sub">${esc(dateText(date))} only. Your usual target is ${kcalFmt(usual)} kcal.</p>
+    <label class="field"><span>Calories for this day</span>
+      <input type="number" inputmode="numeric" min="0" id="dtKcal" value="${start}" enterkeyhint="done" /></label>
+    <div class="chips">${[-300, -200, -100, 100, 200, 300, 500].map((n) => `<button class="chip" type="button" data-n="${n}">${signed(n)}</button>`).join('')}</div>
+    <div class="preview" id="dtPreview"></div>
+    <p class="hint" id="dtNote"></p>
+    <button class="btn primary" id="dtSave">Save</button>
+    ${start !== usual ? '<button class="btn ghost wide" id="dtReset">Back to usual target</button>' : ''}`);
+  const input = $('#dtKcal', root);
+  const value = () => Math.round(num(input.value));
+  const update = () => {
+    const kcal = value();
+    $('#dtPreview', root).innerHTML = previewHtml({ kcal, ...gramsFor(kcal, currentSplit()) });
+    $('#dtNote', root).textContent = `${kcal === usual ? 'Same as usual' : `${signed(kcal - usual)} kcal vs usual`}. Macros keep the same % split.`;
+    $('#dtSave', root).disabled = kcal <= 0;
+  };
+  const save = (kcal) => {
+    store.setDayAdjust(date, kcal - usual);
+    closeSheet();
+    renderToday();
+    toast(kcal === usual ? `${dateText(date)}: back to ${kcalFmt(usual)} kcal` : `${dateText(date)}: target is ${kcalFmt(kcal)} kcal`);
+  };
+  input.addEventListener('input', update);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
+  $$('.chip', root).forEach((c) => c.addEventListener('click', () => {
+    input.value = Math.max(0, value() + Number(c.dataset.n)); // tap again to add more
+    update();
+  }));
+  $('#dtSave', root).addEventListener('click', () => save(value()));
+  $('#dtReset', root)?.addEventListener('click', () => save(usual));
+  update();
+}
+$('#adjustBtn').addEventListener('click', adjustSheet);
 
 // ---------- logging ---------------------------------------------------------
 function addEntry(entry, { date = viewDate, quiet = false } = {}) {
@@ -1757,7 +1810,8 @@ function reviewSheet({ prefill, photo, fromScan = false }) {
 }
 
 // ---------- week ------------------------------------------------------------
-// Weekly goal = daily calorie target × the days you count. Over/under so far is
+// Weekly goal = the calorie targets of the days you count, added up (a day adjusted on Today
+// brings its own target). Over/under so far is
 // spread across the counted days that are left, so one big day can be evened out.
 let weekOffset = 0; // 0 = this week, -1 = last week, …
 const keyToDate = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
@@ -1780,17 +1834,23 @@ function weekData() {
     const kcal = totals(entries).kcal;
     const when = k < today ? 'past' : k === today ? 'today' : 'future';
     const auto = when === 'past' ? entries.length > 0 : true;
-    return { k, kcal, logged: entries.length > 0, when, on: overrides[k] ?? auto };
+    return { k, kcal, target: targetsFor(k).kcal, logged: entries.length > 0, when, on: overrides[k] ?? auto };
   });
   const counted = days.filter((d) => d.on);
-  const goal = target * counted.length;
+  const goal = counted.reduce((a, d) => a + d.target, 0);
   const eaten = counted.reduce((a, d) => a + d.kcal, 0);
   const past = counted.filter((d) => d.when === 'past');
-  const pastDiff = past.reduce((a, d) => a + d.kcal - target, 0);
+  const pastDiff = past.reduce((a, d) => a + d.kcal - d.target, 0);
   const ahead = counted.filter((d) => d.when !== 'past'); // today + rest of week
-  // What's left of the week's goal after the finished days, shared across today and the days ahead.
-  const perDay = ahead.length ? (goal - past.reduce((a, d) => a + d.kcal, 0)) / ahead.length : null;
-  return { days, counted, goal, eaten, past, pastDiff, ahead, perDay, target, today };
+  // Finished days' over/under is shared equally across today and the days ahead, on top of each day's own target.
+  const shift = ahead.length ? -pastDiff / ahead.length : null;
+  const aimFor = (d) => Math.max(0, Math.round(d.target + shift));
+  // The headline number is for a usual day, unless every day left has the same (adjusted) target.
+  const mixed = ahead.some((d) => d.target !== ahead[0].target);
+  const planTarget = ahead.length && !mixed ? ahead[0].target : target;
+  const perDay = shift == null ? null : planTarget + shift;
+  const adjusted = counted.filter((d) => d.target !== target).length;
+  return { days, counted, goal, eaten, past, pastDiff, ahead, perDay, planTarget, mixed, aimFor, adjusted, target, today };
 }
 
 function renderWeek() {
@@ -1810,39 +1870,41 @@ function renderWeek() {
   $('#wkLeft').classList.toggle('over', left < 0);
   $('#wkBar').style.width = Math.min(100, w.goal ? (w.eaten / w.goal) * 100 : 0) + '%';
   $('#wkBar').classList.toggle('over', left < 0);
-  $('#wkCount').textContent = `${w.counted.length} of 7 · goal ${kcalFmt(w.target)}/day`;
+  $('#wkCount').textContent = `${w.counted.length} of 7 · goal ${kcalFmt(w.target)}/day${w.adjusted ? `, ${w.adjusted} adjusted` : ''}`;
 
   const bal = $('#wkBalance');
   if (!w.counted.length) bal.textContent = 'No days counted. Tick at least one day below.';
   else if (w.past.length) {
     const d = Math.round(w.pastDiff);
     bal.innerHTML = `${w.ahead.length ? 'So far' : 'For the week'}: <b class="${d > 0 ? 'over' : 'under'}">${kcalFmt(Math.abs(d))} kcal ${d > 0 ? 'over' : d < 0 ? 'under' : 'on target'}</b> across ${w.past.length} finished day${w.past.length === 1 ? '' : 's'}.`;
-  } else bal.textContent = `Week goal is ${kcalFmt(w.target)} × ${w.counted.length} day${w.counted.length === 1 ? '' : 's'}. No finished days yet.`;
+  } else if (w.adjusted) bal.textContent = `Week goal is ${kcalFmt(w.goal)} across ${w.counted.length} day${w.counted.length === 1 ? '' : 's'}, including your adjusted day${w.adjusted === 1 ? '' : 's'}. No finished days yet.`;
+  else bal.textContent = `Week goal is ${kcalFmt(w.target)} × ${w.counted.length} day${w.counted.length === 1 ? '' : 's'}. No finished days yet.`;
 
   const plan = $('#wkPlan');
   if (w.perDay != null && w.past.length) {
     const per = Math.round(w.perDay);
     const todayRow = w.ahead.find((d) => d.when === 'today');
-    const steep = per < w.target * 0.75;
+    const steep = per < w.planTarget * 0.75;
+    const todayAim = todayRow ? w.aimFor(todayRow) : 0;
     plan.innerHTML = `<div class="wk-per"><span>To land on your weekly goal, eat about</span>
       <b>${kcalFmt(Math.max(0, per))} kcal/day</b>
-      <span>for the ${w.ahead.length} day${w.ahead.length === 1 ? '' : 's'} left${todayRow ? ', including today' : ''} (${signed(per - w.target)} vs your usual ${kcalFmt(w.target)})</span></div>
-      ${todayRow ? `<p class="wk-today">Today: ${kcalFmt(todayRow.kcal)} eaten · <b>${kcalFmt(Math.abs(per - todayRow.kcal))} ${per - todayRow.kcal >= 0 ? 'left' : 'over'}</b> of today's ${kcalFmt(Math.max(0, per))}</p>` : ''}
+      <span>for the ${w.ahead.length} day${w.ahead.length === 1 ? '' : 's'} left${todayRow ? ', including today' : ''} (${signed(per - w.planTarget)} vs ${w.planTarget === w.target ? 'your usual' : 'the adjusted'} ${kcalFmt(w.planTarget)})${w.mixed ? '. Days you adjusted keep their change on top.' : ''}</span></div>
+      ${todayRow ? `<p class="wk-today">Today: ${kcalFmt(todayRow.kcal)} eaten · <b>${kcalFmt(Math.abs(todayAim - todayRow.kcal))} ${todayAim - todayRow.kcal >= 0 ? 'left' : 'over'}</b> of today's ${kcalFmt(todayAim)}</p>` : ''}
       ${per <= 0 ? '<p class="warn">The week\'s goal is already used up. Eating around your normal target for the rest of the week is a sensible way to recover.</p>'
         : steep ? '<p class="warn">That\'s a steep cut. It\'s fine to spread part of it into next week or simply get back to your normal target.</p>' : ''}`;
     plan.hidden = false;
   } else plan.hidden = true;
 
-  const perDay = w.perDay != null ? Math.max(0, Math.round(w.perDay)) : null;
   $('#wkDays').innerHTML = w.days.map((d) => {
     const dt = keyToDate(d.k);
     const name = d.when === 'today' ? 'Today' : dt.toLocaleDateString(undefined, { weekday: 'long' });
     let sub;
     if (!d.on) sub = d.logged ? `${kcalFmt(d.kcal)} kcal · not counted` : d.when === 'future' ? 'Not counted' : 'Nothing logged · not counted';
-    else if (d.when === 'past') sub = d.logged ? `${signed(d.kcal - w.target)} vs ${kcalFmt(w.target)}` : 'Nothing logged';
-    else if (d.when === 'today') sub = perDay != null && w.past.length ? `${kcalFmt(d.kcal)} of ${kcalFmt(perDay)} (adjusted)` : `${kcalFmt(d.kcal)} of ${kcalFmt(w.target)}`;
-    else sub = perDay != null && w.past.length ? `Aim for about ${kcalFmt(perDay)}` : `Goal ${kcalFmt(w.target)}`;
-    const over = d.on && d.when === 'past' && d.logged && d.kcal > w.target;
+    else if (d.when === 'past') sub = d.logged ? `${signed(d.kcal - d.target)} vs ${kcalFmt(d.target)}` : 'Nothing logged';
+    else if (d.when === 'today') sub = w.past.length ? `${kcalFmt(d.kcal)} of ${kcalFmt(w.aimFor(d))} (catch-up)` : `${kcalFmt(d.kcal)} of ${kcalFmt(d.target)}`;
+    else sub = w.past.length ? `Aim for about ${kcalFmt(w.aimFor(d))}` : `Goal ${kcalFmt(d.target)}`;
+    if (d.on && d.target !== w.target) sub += ` · ${signed(d.target - w.target)} adjusted`;
+    const over = d.on && d.when === 'past' && d.logged && d.kcal > d.target;
     return `<li class="${d.on ? '' : 'off'}">
       <input type="checkbox" class="wk-check" data-k="${d.k}"${d.on ? ' checked' : ''} aria-label="Count ${esc(name)}" />
       <button class="wk-open" type="button" data-k="${d.k}">

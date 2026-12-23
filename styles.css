@@ -102,7 +102,10 @@ main {
 .ring-num { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .ring-sub { font-size: 12px; color: var(--muted); }
 .summary-side { flex: 1; min-width: 0; }
-.eaten { font-size: 14px; color: var(--muted); margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+.eaten { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; font-size: 14px; color: var(--muted); margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+#adjustBtn { position: relative; }
+#adjustBtn::after { content: ""; position: absolute; inset: -8px; } /* bigger tap area */
+#adjustBtn.on { background: var(--accent-soft); border-color: transparent; }
 .macro { margin-bottom: 8px; }
 .macro-head { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 3px; }
 .macro-val { color: var(--muted); font-variant-numeric: tabular-nums; }
