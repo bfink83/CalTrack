@@ -1,8 +1,49 @@
 # CalTrack
 
+**A calorie and macro tracker that reads Israeli nutrition labels from a photo.**
+
+Israeli nutrition labels are in Hebrew, with a per-100 g column laid out differently from US labels. Point your phone at a label, and CalTrack pulls out the per-100 g calories, protein, carbs and fat, checks that the numbers add up, and logs them. It's an installable web app (PWA) with no backend: everything runs in the browser and your data stays on your phone.
+
+**[Try it live](https://caltrack83.netlify.app)** (made for a phone screen).
+
+![CalTrack: marking a label for scanning, the daily view, and the weekly budget](docs/images/screens.png)
+
+_Screens show sample data._
+
+## Highlights
+
+- **Two ways to read a label.** Claude vision with structured JSON output reads Hebrew labels reliably for about 1 cent per scan. A free, fully offline path runs Tesseract.js on the phone.
+- **An image pipeline for messy photos.** You drag four corners onto the table, and the app flattens it into a straight-on rectangle. It then straightens skew, thresholds out glare and shadow, and erases grid lines before OCR.
+- **Finds rows by their Hebrew names** (אנרגיה, חלבונים, סך הפחמימות, סך השומנים), so row order on the label doesn't matter.
+- **Validates its own output.** A calorie check (kcal ≈ 4P + 4C + 9F) picks between candidate readings and repairs dropped decimal points ("33" becomes 3.3). It leaves a value blank rather than guess.
+- **Learns from your corrections.** It remembers what it misread and what you saved. Scanning the same product again fills in your fixes, and digit swaps you've corrected before are tried automatically.
+- **7,000+ foods offline.** The full USDA SR Legacy database is bundled as JSON, built from USDA's CSV export by a Python script (`tools/build_usda.py`). Search needs no API and no connection.
+- **Daily, weekly and weight tracking.** Macro targets that always sum to your calorie goal, a weekly calorie budget that tells you what to eat for the rest of the week, and a weight log with trend lines and a 7-day average.
+
+## Tech
+
+Vanilla JavaScript (ES modules), HTML and CSS, with no framework and no build step. localStorage for data, a service worker for offline use, Tesseract.js for on-device OCR, the Anthropic API for vision, and Python for the data build. Deployed as static files on Netlify. About 3,700 lines of JS and Python.
+
+## Project layout
+
+| File | What it does |
+| --- | --- |
+| `js/app.js` | UI, state and rendering |
+| `js/scan.js` | Image cleanup, label extraction (Claude or Tesseract) and the Hebrew label parser |
+| `js/learn.js` | Remembers corrections and applies them to later scans |
+| `js/search.js` | Search across saved foods, history and the USDA database |
+| `js/foods.js` | Built-in reference foods, including a ground-beef fat-% model |
+| `js/store.js` | localStorage persistence |
+| `tools/build_usda.py` | Builds `data/usda-sr.json` from the USDA CSV download |
+| `PLAN.md` | Full design notes and data sources |
+
+---
+
+**Using the app**
+
 Mobile web app for tracking calories and macros. It runs entirely in the browser, and data stays on your phone.
 
-## Run it
+## Run it locally
 **Quick test on your phone (same Wi-Fi):**
 ```
 cd ~/Developer/CalTrack
