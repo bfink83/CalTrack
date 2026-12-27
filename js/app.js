@@ -1,5 +1,7 @@
 import { groundBeefPer100, scaleBy, round1, BEEF_MIN_FAT, BEEF_MAX_FAT } from './foods.js';
 import * as store from './store.js';
+import { MEALS, MACROS, KCAL_PER_G, mealForHour, num, totals, makeEntry, splitOf, gramsFor, adjustedTargets } from './model.js';
+import * as sync from './sync.js';
 import { loadImage, cropToCanvas, warpQuad, canvasToBase64, scanWithClaude, scanOffline, energyCheck } from './scan.js';
 import { loadUsda, searchUsda, searchLocal, historyFoods, fromEntry, myFoods, builtinFoods } from './search.js';
 import { applyLearning, recordCorrection, learnStats, resetLearning } from './learn.js';
@@ -11,14 +13,7 @@ let followToday = true;
 let lastToday = viewDate; // the calendar day at the last check, to notice when a new day starts
 let beefState = 'raw';
 
-const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
-function mealForTime(t = Date.now()) {
-  const h = new Date(t).getHours();
-  if (h >= 4 && h < 11) return 'Breakfast';
-  if (h >= 11 && h < 16) return 'Lunch';
-  if (h >= 18 && h < 23) return 'Dinner';
-  return 'Snacks';
-}
+const mealForTime = (t = Date.now()) => mealForHour(new Date(t).getHours());
 let currentMeal = mealForTime();
 const mealOf = (e) => (MEALS.includes(e.meal) ? e.meal : mealForTime(e.time || Date.now()));
 
@@ -28,10 +23,6 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 // Hebrew row names as printed on Israeli labels, shown next to the macro boxes.
 const HE = { kcal: 'אנרגיה', protein: 'חלבונים', carbs: 'סך הפחמימות', fat: 'סך השומנים' };
 const heLbl = (en, k, id = '') => `<span class="lbl"><span${id ? ` id="${id}"` : ''}>${en}</span> (<bdi lang="he" dir="rtl">${HE[k]}</bdi>)</span>`;
-const num = (v) => {
-  const n = parseFloat(String(v).replace(',', '.'));
-  return Number.isFinite(n) && n >= 0 ? n : 0;
-};
 const fmt = (n) => (Math.round(n * 10) / 10).toLocaleString(undefined, { maximumFractionDigits: 1 });
 
 // ---------- navigation ------------------------------------------------------
@@ -111,13 +102,6 @@ const isFuture = (key) => key > store.todayKey();
 
 // ---------- today view ------------------------------------------------------
 const RING_C = 2 * Math.PI * 52;
-
-function totals(entries) {
-  return entries.reduce(
-    (t, e) => ({ kcal: t.kcal + e.kcal, protein: t.protein + e.protein, carbs: t.carbs + e.carbs, fat: t.fat + e.fat }),
-    { kcal: 0, protein: 0, carbs: 0, fat: 0 },
-  );
-}
 
 /** "150 g", "2 × medium (364 g)", "1 serving". */
 function amountText(e) {
@@ -530,10 +514,7 @@ function renderToday() {
 // ---------- target for one day ----------------------------------------------
 /** Calories and macro grams for a date: the usual targets plus that day's adjustment, at the same % split. */
 function targetsFor(date) {
-  const adj = store.getDayAdjust()[date] || 0;
-  if (!adj) return settings.targets;
-  const kcal = Math.max(0, settings.targets.kcal + adj);
-  return { kcal, ...gramsFor(kcal, currentSplit()) };
+  return adjustedTargets(settings.targets, store.getDayAdjust()[date] || 0);
 }
 
 function adjustSheet() {
@@ -607,27 +588,6 @@ function copyEntries(list, toDate, meal) {
   renderToday();
   const where = toDate === viewDate ? '' : ` to ${dateText(toDate).toLowerCase()}`;
   toast(list.length === 1 ? `Copied ${list[0].name}${where}` : `Copied ${list.length} items${where}`);
-}
-
-/**
- * Build a log entry. amount = { grams, portion?, qty? }: grams is the base amount
- * (g, ml, or number of units for per-unit foods).
- */
-function makeEntry(food, amount) {
-  const unit = food.basis === 'unit' ? 'unit' : food.basis === '100ml' ? 'ml' : 'g';
-  return {
-    name: food.name,
-    per100: food.per100,
-    basis: food.basis || '100g',
-    unit,
-    grams: num(amount.grams),
-    portion: amount.portion || null,
-    qty: amount.qty || null,
-    portions: food.portions || null,
-    unitName: food.unitName || null,
-    ...(food.kcalOnly ? { kcalOnly: true } : {}),
-    ...scaleBy(food.per100, amount.grams, unit),
-  };
 }
 
 // ---------- add view --------------------------------------------------------
@@ -1959,31 +1919,7 @@ $('#wkNext').addEventListener('click', () => { weekOffset += 1; renderWeek(); })
 $('#wkLabel').addEventListener('click', () => { weekOffset = 0; renderWeek(); });
 
 // ---------- settings --------------------------------------------------------
-// Macro targets are a % split of the calorie target (always totals 100), so the
-// gram targets always add back up to the calories.
-const MACROS = ['protein', 'carbs', 'fat'];
-const KCAL_PER_G = { protein: 4, carbs: 4, fat: 9 };
-
-function currentSplit() {
-  const t = settings.targets;
-  const sp = t.split;
-  if (sp && MACROS.every((m) => Number.isFinite(sp[m])) && MACROS.reduce((a, m) => a + sp[m], 0) === 100) return { ...sp };
-  // Older saves only have grams: take their calorie ratio.
-  const kc = MACROS.map((m) => (t[m] || 0) * KCAL_PER_G[m]);
-  const sum = kc.reduce((a, b) => a + b, 0);
-  if (!sum) return { protein: 30, carbs: 40, fat: 30 };
-  const p = Math.round((kc[0] / sum) * 100);
-  const c = Math.round((kc[1] / sum) * 100);
-  return { protein: p, carbs: c, fat: 100 - p - c };
-}
-
-/** Grams from calories + split. Fat takes the rounding remainder so the total lands within a few kcal. */
-function gramsFor(kcal, split) {
-  const protein = Math.round((kcal * split.protein) / 100 / 4);
-  const carbs = Math.round((kcal * split.carbs) / 100 / 4);
-  const fat = Math.max(0, Math.round((kcal - protein * 4 - carbs * 4) / 9));
-  return { protein, carbs, fat: split.fat ? fat : 0 };
-}
+const currentSplit = () => splitOf(settings.targets);
 
 function applyTargets(kcal, split) {
   settings.targets = { kcal, split, ...gramsFor(kcal, split) };
@@ -2090,6 +2026,79 @@ $('#importInput').addEventListener('change', async (e) => {
   }
 });
 
+// ---------- Claude connector --------------------------------------------------
+const CC_STATUS = {
+  syncing: 'On. Syncing…',
+  offline: 'On. Can’t reach the server right now. Changes are saved here and will sync later.',
+  lost: 'The online copy is gone, so sync has stopped. Your log on this phone is fine. Turn this off and on again to restart.',
+};
+function renderConnector() {
+  const { state, claude } = sync.status;
+  const on = state !== 'off';
+  $('#ccOn').hidden = $('#ccOffNote').hidden = on;
+  $('#ccActions').hidden = $('#ccStatus').hidden = !on;
+  $('#ccCode').hidden = state === 'lost';
+  $('#ccCode').textContent = claude ? 'Get another connect code' : 'Get a connect code';
+  $('#ccDisconnect').hidden = !claude || state === 'lost';
+  const day = (t) => dateText(store.todayKey(new Date(t))).replace(/^(Today|Yesterday)$/, (d) => d.toLowerCase());
+  $('#ccStatus').textContent = CC_STATUS[state]
+    || (claude ? `Claude is connected${claude.lastUsed ? `. Last used ${day(claude.lastUsed)}` : ''}.` : 'On. Claude isn’t connected yet.');
+}
+
+/** Run a connector action with its button off, and say so if it fails. */
+async function ccRun(btn, fn) {
+  btn.disabled = true;
+  try {
+    await fn();
+  } catch (err) {
+    toast(err.status ? err.message : 'Couldn’t reach the server. Check your connection.');
+  } finally {
+    btn.disabled = false;
+    renderConnector();
+  }
+}
+
+function connectSheet(code) {
+  const copyRow = (text, cls = '') => `<div class="cc-copy"><code class="${cls}">${esc(text)}</code><button class="btn" type="button" data-copy="${esc(text)}">Copy</button></div>`;
+  const root = openSheet(`
+    <h3>Connect Claude</h3>
+    <ol class="cc-steps">
+      <li>In Claude, open <b>Settings</b>, then <b>Connectors</b>, and add a custom connector with this address:${copyRow(location.origin + '/mcp')}</li>
+      <li>Choose <b>Connect</b>. On the CalTrack page that opens, enter this code:${copyRow(code, 'cc-code')}</li>
+    </ol>
+    <p class="hint">The code works once, for 10 minutes. Only type it on a page you opened from Claude.</p>
+    <button class="btn primary" id="ccDone">Done</button>`);
+  $$('[data-copy]', root).forEach((b) => b.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(b.dataset.copy);
+      toast('Copied');
+    } catch {
+      toast('Couldn’t copy. Press and hold the text instead.');
+    }
+  }));
+  $('#ccDone', root).addEventListener('click', closeSheet);
+}
+$('#ccOn').addEventListener('click', (e) => ccRun(e.target, sync.turnOn));
+$('#ccCode').addEventListener('click', (e) => ccRun(e.target, async () => connectSheet(await sync.connectCode())));
+$('#ccDisconnect').addEventListener('click', (e) => ccRun(e.target, async () => {
+  await sync.disconnect();
+  toast('Claude can no longer open your log');
+}));
+$('#ccOff').addEventListener('click', (e) => ccRun(e.target, async () => {
+  await sync.turnOff();
+  toast('Online copy deleted. Your log is still on this phone.');
+}));
+
+/** Claude changed something: show it, without redrawing a field that is being typed in. */
+function showRemoteChanges() {
+  settings = store.getSettings();
+  renderToday();
+  if (!$('#view-week').hidden) renderWeek();
+  if (document.activeElement?.matches('input, select, textarea')) return;
+  if (!$('#view-add').hidden) renderAdd();
+  if (!$('#view-settings').hidden) renderSettings();
+}
+
 // ---------- misc ------------------------------------------------------------
 let toastTimer;
 function toast(msg) {
@@ -2109,6 +2118,8 @@ function renderAll() {
 
 renderAll();
 renderBeef();
+renderConnector();
+sync.start({ remote: showRemoteChanges, status: renderConnector });
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});

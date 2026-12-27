@@ -463,3 +463,11 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 2px 0 10
 .field .stepper input:focus { outline: none; }
 .q-total { min-height: 22px; margin: 0 0 12px; text-align: center; font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .q-total b { color: var(--text); font-size: 17px; }
+
+/* ---------- Claude connector ---------- */
+.cc-status { font-size: 15px; font-weight: 600; margin: 0 0 12px; }
+.cc-steps { margin: 0 0 16px; padding-left: 22px; }
+.cc-steps li { margin-bottom: 14px; }
+.cc-copy { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.cc-copy code { flex: 1; min-width: 0; overflow-wrap: anywhere; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+.cc-copy .cc-code { font-size: 20px; font-weight: 600; letter-spacing: .06em; }

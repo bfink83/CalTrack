@@ -1,7 +1,14 @@
-# Static site, no build step: Netlify publishes the repo root as-is.
+# The app is static with no build step: Netlify publishes the repo root as-is.
+# netlify/functions holds the optional sync and Claude connector; package.json is only for those.
 [build]
   publish = "."
   command = ""
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[functions]
+  node_bundler = "esbuild"
 
 # Always fetch the latest service worker so app updates reach installed phones.
 [[headers]]

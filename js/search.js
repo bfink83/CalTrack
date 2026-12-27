@@ -7,10 +7,10 @@ import { BUILTIN_FOODS } from './foods.js';
 let usda = null; // { source, cats, foods: [[name, cat, kcal, p, c, f, portions]] }
 let usdaLoading = null;
 
-export function loadUsda() {
+export function loadUsda(url = 'data/usda-sr.json') {
   if (usda) return Promise.resolve(usda);
   if (!usdaLoading) {
-    usdaLoading = fetch('data/usda-sr.json')
+    usdaLoading = fetch(url)
       .then((r) => {
         if (!r.ok) throw new Error('Could not load the USDA food list');
         return r.json();
@@ -63,7 +63,8 @@ export function searchUsda(query, limit = 40) {
   return hits.slice(0, limit).map(([, i]) => usdaFood(i));
 }
 
-function usdaFood(i) {
+export function usdaFood(i) {
+  if (!usda?.foods[i]) return null;
   const [name, cat, kcal, protein, carbs, fat, portions] = usda.foods[i];
   return {
     key: 'usda:' + i,
@@ -81,9 +82,14 @@ function usdaFood(i) {
  * Old "quick add" entries (totals only) become 1-serving foods.
  */
 export function historyFoods(limit = 400) {
+  return foodsFromLogs(store.logDates(), store.getLog, limit);
+}
+
+/** The same for any set of days: dates newest first, getLog(date) → entries. */
+export function foodsFromLogs(dates, getLog, limit = 400) {
   const seen = new Map();
-  for (const date of store.logDates()) {
-    const entries = store.getLog(date).slice().sort((a, b) => (b.time || 0) - (a.time || 0));
+  for (const date of dates) {
+    const entries = getLog(date).slice().sort((a, b) => (b.time || 0) - (a.time || 0));
     for (const e of entries) {
       const k = e.name.toLowerCase().trim();
       if (seen.has(k)) continue;
@@ -121,10 +127,15 @@ export function builtinFoods() {
 
 /** Your foods (saved + history + built-ins) matching the query, deduplicated by name. */
 export function searchLocal(query, limit = 30) {
+  // Saved foods win over history entries of the same name (they carry edits).
+  return rankFoods(query, [...myFoods(), ...builtinFoods(), ...historyFoods()], limit);
+}
+
+/** Foods matching the query, best first. On a repeated name the earlier one in the list wins. */
+export function rankFoods(query, foods, limit = 30) {
   const q = words(query);
   const byName = new Map();
-  // Saved foods win over history entries of the same name (they carry edits).
-  for (const f of [...myFoods(), ...builtinFoods(), ...historyFoods()]) {
+  for (const f of foods) {
     const k = f.name.toLowerCase().trim();
     const s = matchScore(q, words(f.name));
     if (s == null) continue;
