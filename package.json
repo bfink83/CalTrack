@@ -1,0 +1,9 @@
+{
+  "name": "caltrack",
+  "private": true,
+  "type": "module",
+  "description": "Only the Netlify Functions need this. The app itself has no build step and no dependencies.",
+  "dependencies": {
+    "@netlify/blobs": "^11.1.15"
+  }
+}

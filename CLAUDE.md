@@ -1,7 +1,8 @@
 # CalTrack: notes for Claude
 
 Mobile calorie and macro tracker, installed on an iPhone 15 Pro Max as a home-screen web app (PWA).
-Static files, **no build step, no backend**: everything is stored in the browser's localStorage.
+Static files, **no build step**. Everything is stored in the browser's localStorage, and that is the main copy.
+The only backend is the optional Claude connector (Netlify Functions + Blobs), off until turned on in Settings.
 The user is in Israel and scans Hebrew nutrition labels.
 
 `PLAN.md` has the original design (label scanner, USDA data, ground-beef model). It is older than
@@ -10,6 +11,7 @@ this file. Where they disagree, this file is current.
 ## Working on it
 
 - **Run locally:** `python3 -m http.server 8765` in the repo root, open `http://localhost:8765`.
+  The Claude connector needs the functions too: `npx netlify dev`.
 - **Deploy:** `netlify.toml` publishes the repo root as-is. `main` is what the user's phone gets.
 - **Release checklist (every user-visible change):**
   1. Bump `CACHE` in `sw.js` (`caltrack-vN` → `vN+1`) so installed phones pick up the update.
@@ -82,6 +84,22 @@ ground beef card (fat % model), My Foods, Meats & basics.
   the calories (fat takes the rounding remainder).
 - Week start, scan engine and API key, scanner learning, backup export/import.
 
+## Claude connector
+
+- **Flow:** the app (`js/sync.js`) keeps an online copy per user. Claude reads and writes it through the MCP server at `/mcp`.
+  There are no accounts: turning it on makes a random id + secret on the device, and the user links Claude by typing a
+  one-time code from Settings on the OAuth page.
+- **`js/ops.js`:** both sides write per-item changes, never whole days, so simultaneous edits merge.
+  A new localStorage key does not sync until it is added to `kindOf()`. Save synced data through `set()` in `store.js`,
+  which queues the change. Direct `localStorage` writes are not sent.
+- **`js/model.js`** holds the meal, entry and target rules. The app and `netlify/lib/tools.mjs` both use it, so change them there.
+- **Never sent:** API key, scan settings, `learn`. **Never exported:** `sync*` keys.
+- **Sign-in only redirects to Claude** (fixed list in `oauth.mjs`). Don't loosen it: client ids aren't checked against anything.
+- Every Blobs write goes through `update()` in `netlify/lib/data.mjs` (conditional on ETag, with retry).
+  The local `BlobsServer` emulator isn't atomic, so parallel-write tests there can lose data that production wouldn't.
+- Deploy previews share the site's Blobs store with production, but each app install has its own id.
+- `package.json` exists only for `@netlify/blobs`. The two code-based rate limits (api, oauth) are all the free plan allows.
+
 ## Data (localStorage, all keys prefixed `caltrack.`)
 
 | Key | Shape |
@@ -96,8 +114,9 @@ ground beef card (fat % model), My Foods, Meats & basics.
 | `dayAdjust` | `{ date: ±kcal }` change vs the usual target (missing = none). WHOOP could write here later |
 | `weekInclude` | `{ date: true \| false }` (missing = automatic) |
 | `learn` | scanner corrections |
+| `sync`, `syncQueue`, `syncInflight` | Claude connector: `{ id, secret, rev }`, changes to send, changes being sent |
 
-Export/import copies every `caltrack.*` key except the API key.
+Export/import copies every `caltrack.*` key except the API key and the `sync*` keys.
 
 ## Open items and ideas
 

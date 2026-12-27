@@ -271,13 +271,26 @@
       </div>
 
       <div class="card">
+        <h3>Claude connector</h3>
+        <p class="hint">Add CalTrack to Claude, then ask it to log meals, fix entries, save foods or change your calorie goals.</p>
+        <p class="hint" id="ccOffNote">Turning this on keeps an online copy of your meals, foods, targets and weights, so Claude can reach it. Your API key and scans stay on this phone.</p>
+        <p class="cc-status" id="ccStatus" role="status" hidden></p>
+        <button class="btn primary" id="ccOn">Turn on</button>
+        <div id="ccActions" hidden>
+          <button class="btn primary" id="ccCode">Get a connect code</button>
+          <button class="btn ghost wide" id="ccDisconnect" hidden>Disconnect Claude</button>
+          <button class="btn danger wide" id="ccOff">Turn off and delete online copy</button>
+        </div>
+      </div>
+
+      <div class="card">
         <h3>Backup</h3>
         <div class="btn-row">
           <button class="btn ghost" id="exportBtn">Export</button>
           <label class="btn ghost" for="importInput">Import</label>
           <input type="file" id="importInput" accept="application/json,.json" hidden />
         </div>
-        <p class="hint">Data lives in this browser only. Export now and then to keep a copy (the API key is never exported).</p>
+        <p class="hint">Data lives in this browser, plus the online copy if the Claude connector is on. Export now and then to keep a copy (the API key is never exported).</p>
       </div>
 
       <div class="card">

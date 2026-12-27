@@ -1,9 +1,9 @@
 // Offline shell: cache app files, network-first so updates show up when online.
-const CACHE = 'caltrack-v18';
+const CACHE = 'caltrack-v19';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest', 'icon.svg',
   'icon-180.png', 'icon-512.png', 'js/app.js', 'js/foods.js', 'js/store.js', 'js/scan.js',
-  'js/search.js', 'js/learn.js', 'data/usda-sr.json',
+  'js/model.js', 'js/ops.js', 'js/sync.js', 'js/search.js', 'js/learn.js', 'data/usda-sr.json',
 ];
 
 self.addEventListener('install', (e) => {
@@ -21,6 +21,7 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return; // API/CDN calls go straight to network
+  if (/^\/(api|mcp|oauth|\.well-known)(\/|$)/.test(url.pathname)) return; // Claude connector: never cached
   e.respondWith(
     fetch(e.request)
       .then((res) => {

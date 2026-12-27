@@ -1,6 +1,8 @@
 // Device-local persistence (localStorage). Every access is guarded so the app
 // still runs (in-memory) if storage is blocked.
 
+import { kindOf, diff, mergeOps, applyOp } from './ops.js';
+
 const mem = new Map();
 const PREFIX = 'caltrack.';
 
@@ -13,7 +15,20 @@ function get(key, fallback) {
   }
 }
 
+/** Save a value the user changed. With Claude sync on, the change is also queued to send. */
 function set(key, value) {
+  if (kindOf(key) && getSync()) {
+    const op = diff(key, get(key, null), value);
+    if (op) {
+      const queue = getQueue();
+      put('syncQueue', { ...queue, [key]: mergeOps(queue[key], op) });
+      queueMicrotask(() => onLocalChange());
+    }
+  }
+  put(key, value);
+}
+
+function put(key, value) {
   mem.set(key, value);
   try {
     localStorage.setItem(PREFIX + key, JSON.stringify(value));
@@ -42,18 +57,22 @@ export function saveFoods(list) { set('foods', list); }
 export function getLog(date) { return get('log.' + date, []); }
 export function saveLog(date, entries) { set('log.' + date, entries); }
 
-/** Every date that has a log, newest first. */
-export function logDates() {
+function allKeys() {
   const out = [];
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k.startsWith(PREFIX + 'log.')) out.push(k.slice(PREFIX.length + 4));
+      if (k.startsWith(PREFIX)) out.push(k.slice(PREFIX.length));
     }
   } catch {
-    for (const k of mem.keys()) if (k.startsWith('log.')) out.push(k.slice(4));
+    out.push(...mem.keys());
   }
-  return out.sort().reverse();
+  return out;
+}
+
+/** Every date that has a log, newest first. */
+export function logDates() {
+  return allKeys().filter((k) => k.startsWith('log.')).map((k) => k.slice(4)).sort().reverse();
 }
 
 /** Body weight log: { 'YYYY-MM-DD': kg }. Always stored in kg. */
@@ -106,6 +125,56 @@ export function setWeighIn(date, rec) {
 export function getLearn() { return get('learn', { scans: [], digits: {}, shifts: {} }); }
 export function saveLearn(v) { set('learn', v); }
 
+// ---------- Claude sync (see js/sync.js) -------------------------------------
+/** { id, secret, rev } while sync is on. The secret is this device's key to its online copy. */
+export function getSync() { return get('sync', null); }
+export function saveSync(v) { put('sync', v); }
+
+/** Changes not sent yet, { key: op }, and the batch being sent (kept until the server confirms it). */
+export function getQueue() { return get('syncQueue', {}); }
+export function getInflight() { return get('syncInflight', {}); }
+
+let onLocalChange = () => {};
+export function onQueued(fn) { onLocalChange = fn; }
+
+/** Everything that syncs, as changes from nothing: what the first upload sends. */
+export function queueEverything() {
+  const queue = {};
+  for (const key of allKeys()) {
+    const op = kindOf(key) && diff(key, null, get(key, null));
+    if (op) queue[key] = op;
+  }
+  put('syncInflight', {});
+  put('syncQueue', { ...queue, settings: diff('settings', null, getSettings()) });
+}
+
+/** Move queued changes into the batch being sent, on top of any batch that never got confirmed. */
+export function takeQueue() {
+  const batch = getInflight();
+  for (const [key, op] of Object.entries(getQueue())) batch[key] = mergeOps(batch[key], op);
+  put('syncInflight', batch);
+  put('syncQueue', {});
+  return batch;
+}
+export function batchSent() { put('syncInflight', {}); }
+
+export function clearSync() {
+  put('syncQueue', {});
+  put('syncInflight', {});
+  put('sync', null);
+}
+
+/** Save the server's version of a key, keeping changes made here since. Returns true if it changed anything. */
+export function saveRemote(key, value) {
+  if (!kindOf(key)) return false;
+  const pending = getQueue()[key];
+  let next = pending ? applyOp(key, value, pending) : value;
+  if (kindOf(key) === 'settings') next = { ...getSettings(), ...next };
+  if (JSON.stringify(next) === JSON.stringify(key === 'settings' ? getSettings() : get(key, null))) return false;
+  put(key, next);
+  return true;
+}
+
 export function uid() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 }
@@ -115,12 +184,15 @@ export function todayKey(d = new Date()) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+const isSyncKey = (k) => /^caltrack\.sync/.test(k);
+
 export function exportAll() {
   const out = {};
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k.startsWith(PREFIX) && k !== PREFIX + 'settings') out[k] = localStorage.getItem(k);
+      // The sync secret opens the online copy, so it stays out of backups like the API key does.
+      if (k.startsWith(PREFIX) && k !== PREFIX + 'settings' && !isSyncKey(k)) out[k] = localStorage.getItem(k);
     }
     // Export settings without the API key.
     const s = getSettings();
@@ -134,7 +206,7 @@ export function importAll(json) {
   if (parsed.app !== 'caltrack' || !parsed.data) throw new Error('Not a CalTrack backup');
   const keepKey = getSettings().apiKey;
   for (const [k, v] of Object.entries(parsed.data)) {
-    if (k.startsWith(PREFIX)) localStorage.setItem(k, v);
+    if (k.startsWith(PREFIX) && !isSyncKey(k)) set(k.slice(PREFIX.length), JSON.parse(v));
   }
   const s = getSettings();
   if (!s.apiKey && keepKey) saveSettings({ ...s, apiKey: keepKey });
