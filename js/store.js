@@ -36,7 +36,7 @@ function put(key, value) {
 }
 
 export const DEFAULT_SETTINGS = {
-  targets: { kcal: 2200, protein: 180, carbs: 200, fat: 70 },
+  targets: { kcal: 2200, protein: 180, carbs: 200, fat: 76 },
   apiKey: '',
   ocrMode: 'auto', // auto | claude | offline
   lastBeefFat: 15,
@@ -94,10 +94,18 @@ export function setWeekInclude(date, on) { set('weekInclude', { ...getWeekInclud
  * Kept as a difference, so it still applies if the usual target in Settings changes. Missing = usual target.
  */
 export function getDayAdjust() { return get('dayAdjust', {}); }
-export function setDayAdjust(date, kcal) {
-  const { [date]: _old, ...out } = getDayAdjust();
-  if (kcal) out[date] = kcal;
-  set('dayAdjust', out);
+
+/** Days with their own calories and macros: { date: { kcal, protein, carbs, fat } }. Wins over dayAdjust. */
+export function getDayTargets() { return get('dayTargets', {}); }
+
+/** Set one day's target: a ±kcal change, or exact calories and macros. Neither = back to usual. */
+export function setDayTarget(date, { change = 0, exact = null } = {}) {
+  const { [date]: _change, ...changes } = getDayAdjust();
+  const { [date]: _exact, ...exacts } = getDayTargets();
+  if (exact) exacts[date] = exact;
+  else if (change) changes[date] = change;
+  set('dayAdjust', changes);
+  set('dayTargets', exacts);
 }
 
 /** Bowls, plates and boxes you weigh food in: [{ id, name, g }]. */
@@ -126,7 +134,7 @@ export function getLearn() { return get('learn', { scans: [], digits: {}, shifts
 export function saveLearn(v) { set('learn', v); }
 
 // ---------- Claude sync (see js/sync.js) -------------------------------------
-/** { id, secret, rev } while sync is on. The secret is this device's key to its online copy. */
+/** { id, secret, rev, keys } while sync is on. The secret is this device's key to its online copy. */
 export function getSync() { return get('sync', null); }
 export function saveSync(v) { put('sync', v); }
 

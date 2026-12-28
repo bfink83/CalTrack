@@ -1,5 +1,5 @@
 // Offline shell: cache app files, network-first so updates show up when online.
-const CACHE = 'caltrack-v19';
+const CACHE = 'caltrack-v20';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest', 'icon.svg',
   'icon-180.png', 'icon-512.png', 'js/app.js', 'js/foods.js', 'js/store.js', 'js/scan.js',
