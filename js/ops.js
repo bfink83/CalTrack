@@ -13,7 +13,7 @@ export function kindOf(key) {
   if (key === 'settings') return 'settings';
   if (['foods', 'containers', 'carryItems'].includes(key)) return 'list';
   if (key.startsWith('log.') && DATE.test(key.slice(4))) return 'list';
-  if (['weights', 'weighIns', 'dayAdjust', 'weekInclude'].includes(key)) return 'map';
+  if (['weights', 'weighIns', 'dayAdjust', 'dayTargets', 'weekInclude'].includes(key)) return 'map';
   return null;
 }
 

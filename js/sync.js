@@ -4,6 +4,10 @@
 
 import * as store from './store.js';
 
+// Raise this when kindOf() in js/ops.js gains a key. A phone still running the older version skips that
+// key and moves on, so the first sync after the update fetches everything once more.
+const KEYS_VERSION = 2;
+
 let running = null;
 let again = false;
 let timer;
@@ -53,12 +57,12 @@ export function syncNow() {
 async function run() {
   const s = store.getSync();
   try {
-    const res = await call('sync', { since: s.rev, ops: store.takeQueue(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
+    const res = await call('sync', { since: s.keys === KEYS_VERSION ? s.rev : 0, ops: store.takeQueue(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
     if (store.getSync()?.id !== s.id) return; // turned off while this was on its way
     store.batchSent();
     let changed = false;
     for (const [key, value] of Object.entries(res.docs)) changed = store.saveRemote(key, value) || changed;
-    store.saveSync({ ...s, rev: res.rev });
+    store.saveSync({ ...s, rev: res.rev, keys: KEYS_VERSION });
     if (changed) onRemote();
     setStatus({ state: 'ok', claude: res.claude });
   } catch (err) {

@@ -46,25 +46,25 @@ export function makeEntry(food, amount) {
 }
 
 // ---------- targets ---------------------------------------------------------
-// Macro targets are a % split of the calorie target (always totals 100), so the
-// gram targets always add back up to the calories.
+// A target is calories plus grams of each macro, all chosen by the user. The grams have to add up
+// to the calories, give or take what rounding to whole grams can cause.
 export const MACROS = ['protein', 'carbs', 'fat'];
 export const KCAL_PER_G = { protein: 4, carbs: 4, fat: 9 };
+const MACRO_SLACK = 5; // kcal
 
-/** The % split of saved targets. */
+export const macroKcal = (t) => MACROS.reduce((a, m) => a + (t[m] || 0) * KCAL_PER_G[m], 0);
+export const addsUp = (t) => Math.abs(macroKcal(t) - t.kcal) <= MACRO_SLACK;
+
+/** Each macro's share of the macro calories, in whole % (totals 100). For display. */
 export function splitOf(t) {
-  const sp = t.split;
-  if (sp && MACROS.every((m) => Number.isFinite(sp[m])) && MACROS.reduce((a, m) => a + sp[m], 0) === 100) return { ...sp };
-  // Older saves only have grams: take their calorie ratio.
-  const kc = MACROS.map((m) => (t[m] || 0) * KCAL_PER_G[m]);
-  const sum = kc.reduce((a, b) => a + b, 0);
-  if (!sum) return { protein: 30, carbs: 40, fat: 30 };
-  const p = Math.round((kc[0] / sum) * 100);
-  const c = Math.round((kc[1] / sum) * 100);
-  return { protein: p, carbs: c, fat: 100 - p - c };
+  const sum = macroKcal(t);
+  if (!sum) return { protein: 0, carbs: 0, fat: 0 };
+  const protein = Math.round((t.protein * 400) / sum);
+  const carbs = Math.min(100 - protein, Math.round((t.carbs * 400) / sum));
+  return { protein, carbs, fat: 100 - protein - carbs };
 }
 
-/** Grams from calories + split. Fat takes the rounding remainder so the total lands within a few kcal. */
+/** Grams from calories + % split. Fat takes the rounding remainder so the total lands within a few kcal. */
 export function gramsFor(kcal, split) {
   const protein = Math.round((kcal * split.protein) / 100 / 4);
   const carbs = Math.round((kcal * split.carbs) / 100 / 4);
@@ -72,9 +72,19 @@ export function gramsFor(kcal, split) {
   return { protein, carbs, fat: split.fat ? fat : 0 };
 }
 
-/** One day's targets: the usual ones plus that day's ±kcal, at the same % split. */
-export function adjustedTargets(targets, adj) {
-  if (!adj) return targets;
-  const kcal = Math.max(0, targets.kcal + adj);
-  return { kcal, ...gramsFor(kcal, splitOf(targets)) };
+/** The same mix of macros at a different calorie total. */
+export function scaleTargets(t, kcal) {
+  const sum = macroKcal(t);
+  if (!sum) return { kcal, protein: 0, carbs: 0, fat: 0 };
+  const share = (m) => (t[m] * KCAL_PER_G[m] * 100) / sum;
+  return { kcal, ...gramsFor(kcal, { protein: share('protein'), carbs: share('carbs'), fat: share('fat') }) };
+}
+
+/**
+ * One day's targets. exact = calories and macros set for that day, used as they are.
+ * Otherwise the usual ones plus that day's ±kcal, with the macros scaled to match.
+ */
+export function dayTarget(usual, change, exact) {
+  if (exact) return exact;
+  return change ? scaleTargets(usual, Math.max(0, usual.kcal + change)) : usual;
 }

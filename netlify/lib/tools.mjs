@@ -2,7 +2,7 @@
 // mcp.mjs loads it, and saves it if anything changed.
 
 import { round1, BUILTIN_FOODS } from '../../js/foods.js';
-import { MEALS, MACROS, adjustedTargets, gramsFor, makeEntry, mealForHour, splitOf, totals } from '../../js/model.js';
+import { MEALS, MACROS, addsUp, dayTarget, gramsFor, macroKcal, makeEntry, mealForHour, scaleTargets, splitOf, totals } from '../../js/model.js';
 import { foodsFromLogs, loadUsda, rankFoods, searchUsda, usdaFood } from '../../js/search.js';
 import { DEFAULT_SETTINGS, uid } from '../../js/store.js';
 import { Refusal } from './data.mjs';
@@ -31,7 +31,7 @@ export class Log {
   dates() { return Object.keys(this.data.docs).filter((k) => k.startsWith('log.')).map((k) => k.slice(4)).sort().reverse(); }
   get usual() { return this.get('settings', {}).targets || DEFAULT_SETTINGS.targets; }
   targets(date) {
-    const { kcal, protein, carbs, fat } = adjustedTargets(this.usual, this.get('dayAdjust', {})[date] || 0);
+    const { kcal, protein, carbs, fat } = dayTarget(this.usual, this.get('dayAdjust', {})[date], this.get('dayTargets', {})[date]);
     return { kcal, protein, carbs, fat };
   }
 
@@ -72,6 +72,17 @@ function textArg(v, name) {
 }
 const mealArg = (v) => (MEALS.includes(v) ? v : fail(`meal must be one of ${MEALS.join(', ')}.`));
 const listArg = (v, name) => (Array.isArray(v) && v.length && v.length <= 50 ? v : fail(`${name} must be a list of 1 to 50 items.`));
+
+/** Target macros in grams, or null if none were given. They have to add up to the calories. */
+function macrosArg(a, kcal) {
+  const given = MACROS.filter((m) => a[m] != null);
+  if (!given.length) return null;
+  if (given.length < 3) fail('Give protein, carbs and fat together, in grams.');
+  const t = { kcal, ...Object.fromEntries(MACROS.map((m) => [m, Math.round(numArg(a[m], m, 0, 2500))])) };
+  const sum = macroKcal(t);
+  if (!addsUp(t)) fail(`${t.protein} g protein, ${t.carbs} g carbs and ${t.fat} g fat make ${sum} kcal, ${Math.abs(sum - kcal)} ${sum > kcal ? 'over' : 'short of'} ${kcal}. Change the macros or kcal so they match (4 kcal per gram of protein and carbs, 9 of fat). Nothing was changed.`);
+  return t;
+}
 
 const BASIS = { g: '100g', ml: '100ml', unit: 'unit' };
 const UNIT = { '100g': 'g', '100ml': 'ml', unit: 'unit' };
@@ -133,7 +144,7 @@ function showDay(log, date) {
   const target = log.targets(date);
   const { date: today } = log.clock();
   const kg = log.get('weights', {})[date];
-  const change = log.get('dayAdjust', {})[date];
+  const change = target.kcal - log.usual.kcal;
   return {
     date,
     today,
@@ -143,6 +154,7 @@ function showDay(log, date) {
     target,
     left: tidy(Object.fromEntries(['kcal', ...MACROS].map((k) => [k, target[k] - eaten[k]]))),
     ...(change ? { target_change_vs_usual: change } : {}),
+    ...(log.get('dayTargets', {})[date] ? { target_macros: 'set for this day' } : {}),
     ...(kg ? { weight_kg: kg } : {}),
   };
 }
@@ -174,6 +186,11 @@ const NUTRITION = {
     per: { type: 'string', enum: ['100', 'unit', 'total'], description: '"100" = per 100 g or ml, like a nutrition label. "unit" = for one unit. "total" = for the whole amount being logged.' },
   },
   required: ['kcal', 'per'],
+};
+const GRAMS = {
+  protein: { type: 'number', description: 'Grams. Give all three macros or none.' },
+  carbs: { type: 'number', description: 'Grams.' },
+  fat: { type: 'number', description: 'Grams.' },
 };
 const schema = (properties = {}, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 
@@ -383,43 +400,59 @@ export const TOOLS = [
   {
     name: 'set_daily_goal',
     title: 'Change the usual daily goal',
-    description: 'Change the usual goal for every day: calories, the macro split in percent, or both. Macro grams follow from the two. For a single day use set_day_target.',
+    description: 'Change the usual goal for every day: calories, macros, or both. Macros in grams must add up to the calories (protein and carbs 4 kcal per gram, fat 9, within 5 kcal). With kcal alone, the macros scale to match. For a single day use set_day_target.',
     annotations: CHANGE,
     inputSchema: schema({
-      kcal: { type: 'number' },
+      kcal: { type: 'number', description: 'Left out = stays as it is.' },
+      ...GRAMS,
       split_percent: {
         ...schema({ protein: { type: 'integer' }, carbs: { type: 'integer' }, fat: { type: 'integer' } }, MACROS),
-        description: 'Share of calories, whole numbers that add up to 100. From grams: protein and carbs are 4 kcal per gram, fat is 9.',
+        description: 'Instead of grams: share of calories, whole numbers that add up to 100.',
       },
     }),
     run(a, log) {
-      if (a.kcal == null && a.split_percent == null) fail('Give kcal, split_percent, or both.');
-      const kcal = a.kcal == null ? log.usual.kcal : Math.round(numArg(a.kcal, 'kcal', 500, 10000));
-      const split = a.split_percent == null ? splitOf(log.usual) : Object.fromEntries(MACROS.map((m) => [m, Math.round(numArg(a.split_percent[m], m, 0, 100))]));
-      if (MACROS.reduce((s, m) => s + split[m], 0) !== 100) fail('The split must add up to 100.');
+      const usual = log.usual;
+      const kcal = a.kcal == null ? usual.kcal : Math.round(numArg(a.kcal, 'kcal', 500, 10000));
+      let targets = macrosArg(a, kcal);
+      if (a.split_percent != null) {
+        if (targets) fail('Give macros in grams or split_percent, not both.');
+        const split = Object.fromEntries(MACROS.map((m) => [m, Math.round(numArg(a.split_percent[m], m, 0, 100))]));
+        if (MACROS.reduce((s, m) => s + split[m], 0) !== 100) fail('The split must add up to 100.');
+        targets = { kcal, ...gramsFor(kcal, split) };
+      }
+      if (!targets && a.kcal == null) fail('Give kcal, macros, or both.');
       const before = showGoal(log);
-      log.set('settings', { ...log.get('settings', {}), targets: { kcal, split, ...gramsFor(kcal, split) } });
+      log.set('settings', { ...log.get('settings', {}), targets: targets || scaleTargets(usual, kcal) });
       return { before, now: showGoal(log) };
     },
   },
   {
     name: 'set_day_target',
     title: "Change one day's target",
-    description: "Change one day's calorie target, for example after a workout. The usual goal and other days stay the same, and macros keep their split. Give exactly one of kcal, change or reset.",
+    description: "Change one day's target, for example after a workout. The usual goal and other days stay the same. Give kcal or change, macros in grams, or both. Macros must add up to the day's calories (protein and carbs 4 kcal per gram, fat 9, within 5 kcal). Without macros, the usual ones scale to match and replace any set for that day. Or give reset alone.",
     annotations: CHANGE,
     inputSchema: schema({
       date: DATE,
-      kcal: { type: 'number', description: "The day's new target." },
+      kcal: { type: 'number', description: "The day's new target. Give this or change, not both. Macros without either keep the day's current calories." },
       change: { type: 'number', description: 'Difference from the usual goal, such as 300 or -200. It replaces any earlier change for that day.' },
+      ...GRAMS,
       reset: { type: 'boolean', description: 'true = back to the usual goal.' },
     }),
     run(a, log) {
       const date = dateArg(a.date, log);
-      if ([a.kcal != null, a.change != null, a.reset === true].filter(Boolean).length !== 1) fail('Give exactly one of kcal, change or reset.');
       const usual = log.usual.kcal;
-      const kcal = a.reset ? usual : Math.round(a.kcal ?? usual + numArg(a.change, 'change', -10000, 10000));
-      if (!a.reset) numArg(kcal, "The day's target", 500, 10000);
-      log.setDate('dayAdjust', date, kcal - usual || undefined);
+      const macros = MACROS.some((m) => a[m] != null);
+      if (a.reset ? a.kcal != null || a.change != null || macros : a.kcal != null && a.change != null) fail('Give kcal or change, not both, and nothing else with reset.');
+      if (!a.reset && a.kcal == null && a.change == null && !macros) fail('Give kcal, change, macros or reset.');
+      let kcal = usual;
+      let exact = null;
+      if (!a.reset) {
+        const wanted = a.kcal ?? (a.change == null ? log.targets(date).kcal : usual + numArg(a.change, 'change', -10000, 10000));
+        kcal = Math.round(numArg(wanted, "The day's target", 500, 10000));
+        exact = macrosArg(a, kcal);
+      }
+      log.setDate('dayAdjust', date, exact ? undefined : kcal - usual || undefined);
+      log.setDate('dayTargets', date, exact || undefined);
       return { date, target: log.targets(date), usual_kcal: usual };
     },
   },

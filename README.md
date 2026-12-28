@@ -66,7 +66,7 @@ Ask Claude things like "log two eggs and a coffee for breakfast", "move yesterda
 2. In Claude, add a custom connector with the address shown (`https://<your-site>/mcp`) and connect.
 3. Type the code on the page that opens.
 
-Claude can read your days, search foods, log, change, copy and delete entries, edit My Foods, set the usual goal or one day's target, and log weight. Changes show up in the app when it is open and online.
+Claude can read your days, search foods, log, change, copy and delete entries, edit My Foods, set the calories and macros of the usual goal or of one day, and log weight. Changes show up in the app when it is open and online.
 
 It's off by default. Turning it on keeps a copy of your meals, foods, targets and weights in the site's Netlify Blobs storage. The API key and scanner corrections are never sent. **Disconnect Claude** ends its access, and **Turn off and delete online copy** removes the copy. The log on your phone stays either way.
 
@@ -91,9 +91,9 @@ Entries are grouped into Breakfast / Lunch / Dinner / Snacks. Copy single items 
 See `PLAN.md` for the design and data sources.
 
 ## Targets
-In Settings, set daily calories, then use the three sliders to split them between protein, carbs and fat. The split always totals 100%, so the gram targets add up to the calorie target (protein and carbs count 4 kcal/g, fat 9).
+In Settings, type your daily calories and the grams of protein, carbs and fat you want, then tap **Save targets**. The macros have to add up to the calories (protein and carbs count 4 kcal/g, fat 9; up to 5 kcal of rounding is fine). If they don't, the app says how far off they are and offers to change the calories or scale the macros to fit.
 
-**One-day changes:** on Today, tap **Adjust** next to the calories to raise or lower that day's target, for example after a workout. The macro goals scale with it at the same % split. Other days keep the usual target. It works for future days too. The Week tab uses each day's own target.
+**One-day changes:** on Today, tap **Adjust** next to the calories to change that day's calories and macros, for example after a workout. If you only change the calories, the macros scale to match. Other days keep the usual target. It works for future days too. The Week tab uses each day's own target.
 
 ## Hebrew label words
 The macro boxes on manual entry and scan review show the Hebrew row name in parentheses: Calories (אנרגיה), Protein (חלבונים), Carbs (סך הפחמימות), Fat (סך השומנים).

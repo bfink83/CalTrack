@@ -35,14 +35,14 @@ this file. Where they disagree, this file is current.
 - Inputs and selects: font-size ≥ 16px (stops zoom), `appearance: none`, fixed 48px height,
   `min-width: 0` in grids. Native selects and date inputs otherwise size themselves differently.
 - SVG elements have no `.hidden` property: use `setAttribute('hidden', '')` / `removeAttribute`.
-- `accent-color` doesn't style range sliders on iOS. The macro sliders are custom-styled.
+- `accent-color` doesn't style range sliders on iOS.
 - Charts are drawn at the card's real pixel width (no `preserveAspectRatio="none"`, which squashes
   text) and redrawn on resize and when returning to Today.
 
 ## Features (as of Dec 2026)
 
-**Today:** date switcher (past and future days), calorie ring and macro bars, **Adjust** (one-day target change: `targetsFor(date)`
-is the target to use anywhere a day is involved; macros keep the % split), meals (Breakfast/Lunch/Dinner/Snacks), copy
+**Today:** date switcher (past and future days), calorie ring and macro bars, **Adjust** (one-day change to calories and macros:
+`targetsFor(date)` is the target to use anywhere a day is involved), meals (Breakfast/Lunch/Dinner/Snacks), copy
 from another day, **Weight card**:
 - kg/lb toggle (stored in kg), change since last weigh-in.
 - Trend chart with grid lines, y-axis values and dates. Range chips 7D/14D/30D/90D/6M/1Y/All.
@@ -80,8 +80,9 @@ ground beef card (fat % model), My Foods, Meats & basics.
 - The week start (Sun/Mon/Sat) is set in Settings. The default is Sunday.
 
 **Settings:**
-- Calories plus **linked macro sliders**: a % split that always totals 100, so the grams add up to
-  the calories (fat takes the rounding remainder).
+- **Calories and a gram box per macro**, saved with a button. `addsUp()` in `js/model.js` is the check
+  (within 5 kcal), used by Settings, the Adjust sheet (both mount `targetForm()`) and the connector.
+  The user asked for this in place of the old linked % sliders.
 - Week start, scan engine and API key, scanner learning, backup export/import.
 
 ## Claude connector
@@ -90,7 +91,7 @@ ground beef card (fat % model), My Foods, Meats & basics.
   There are no accounts: turning it on makes a random id + secret on the device, and the user links Claude by typing a
   one-time code from Settings on the OAuth page.
 - **`js/ops.js`:** both sides write per-item changes, never whole days, so simultaneous edits merge.
-  A new localStorage key does not sync until it is added to `kindOf()`. Save synced data through `set()` in `store.js`,
+  A new localStorage key does not sync until it is added to `kindOf()`; raise `KEYS_VERSION` in `js/sync.js` with it. Save synced data through `set()` in `store.js`,
   which queues the change. Direct `localStorage` writes are not sent.
 - **`js/model.js`** holds the meal, entry and target rules. The app and `netlify/lib/tools.mjs` both use it, so change them there.
 - **Never sent:** API key, scan settings, `learn`. **Never exported:** `sync*` keys.
@@ -104,7 +105,7 @@ ground beef card (fat % model), My Foods, Meats & basics.
 
 | Key | Shape |
 |---|---|
-| `settings` | `{ targets: { kcal, protein, carbs, fat, split: { protein, carbs, fat } }, apiKey, ocrMode, lastBeefFat, weightUnit, weightRange, weekStart }` |
+| `settings` | `{ targets: { kcal, protein, carbs, fat }, apiKey, ocrMode, lastBeefFat, weightUnit, weightRange, weekStart }` |
 | `foods` | My Foods `[{ id, name, basis, per100, portions?, unitName? }]` |
 | `log.YYYY-MM-DD` | entries `[{ id, time, meal, name, per100, basis, unit, grams, portion?, qty?, unitName?, kcalOnly?, kcal, protein, carbs, fat }]` (`grams` = g, ml or unit count) |
 | `weights` | `{ date: kg }` body weight (after carried items) |
@@ -112,9 +113,10 @@ ground beef card (fat % model), My Foods, Meats & basics.
 | `carryItems` | `[{ id, name, kg }]` |
 | `containers` | `[{ id, name, g }]` |
 | `dayAdjust` | `{ date: ±kcal }` change vs the usual target (missing = none). WHOOP could write here later |
+| `dayTargets` | `{ date: { kcal, protein, carbs, fat } }` a day with its own macros. Wins over `dayAdjust`; a date is only in one of them |
 | `weekInclude` | `{ date: true \| false }` (missing = automatic) |
 | `learn` | scanner corrections |
-| `sync`, `syncQueue`, `syncInflight` | Claude connector: `{ id, secret, rev }`, changes to send, changes being sent |
+| `sync`, `syncQueue`, `syncInflight` | Claude connector: `{ id, secret, rev, keys }`, changes to send, changes being sent |
 
 Export/import copies every `caltrack.*` key except the API key and the `sync*` keys.
 

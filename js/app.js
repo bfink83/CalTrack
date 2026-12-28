@@ -1,6 +1,6 @@
 import { groundBeefPer100, scaleBy, round1, BEEF_MIN_FAT, BEEF_MAX_FAT } from './foods.js';
 import * as store from './store.js';
-import { MEALS, MACROS, KCAL_PER_G, mealForHour, num, totals, makeEntry, splitOf, gramsFor, adjustedTargets } from './model.js';
+import { MEALS, MACROS, mealForHour, num, totals, makeEntry, macroKcal, addsUp, splitOf, scaleTargets, dayTarget } from './model.js';
 import * as sync from './sync.js';
 import { loadImage, cropToCanvas, warpQuad, canvasToBase64, scanWithClaude, scanOffline, energyCheck } from './scan.js';
 import { loadUsda, searchUsda, searchLocal, historyFoods, fromEntry, myFoods, builtinFoods } from './search.js';
@@ -460,9 +460,10 @@ function renderToday() {
   const t = totals(entries);
   const tg = targetsFor(viewDate);
   const adj = tg.kcal - settings.targets.kcal;
-  $('#adjustBtn').textContent = adj ? signed(adj) : 'Adjust';
-  $('#adjustBtn').classList.toggle('on', adj !== 0);
-  $('#adjustBtn').setAttribute('aria-label', adj ? `Target adjusted by ${signed(adj)} kcal. Change it` : "Adjust this day's target");
+  const custom = Boolean(store.getDayTargets()[viewDate]);
+  $('#adjustBtn').textContent = adj ? signed(adj) : custom ? 'Custom' : 'Adjust';
+  $('#adjustBtn').classList.toggle('on', adj !== 0 || custom);
+  $('#adjustBtn').setAttribute('aria-label', adj ? `Target adjusted by ${signed(adj)} kcal. Change it` : custom ? 'This day has its own macros. Change them' : "Adjust this day's target");
 
   const left = Math.round(tg.kcal - t.kcal);
   $('#kcalLeft').textContent = Math.abs(left).toLocaleString();
@@ -511,49 +512,121 @@ function renderToday() {
   });
 }
 
+// ---------- targets: calories and macro boxes ---------------------------------
+const MACRO_NAMES = { protein: 'Protein', carbs: 'Carbs', fat: 'Fat' };
+
+/**
+ * Mounts a calories box and a box of grams per macro into `slot`, with a check that they add up.
+ * follow(kcal), if given, fills in the macros when the calories change, until a macro is typed by hand.
+ * onChange(ok) runs on every change; ok = all four are filled in and add up.
+ */
+function targetForm(slot, { label, chips = [], follow = null, onChange }) {
+  slot.innerHTML = `
+    <label class="field"><span>${esc(label)}</span>
+      <input type="number" inputmode="numeric" min="0" data-k="kcal" enterkeyhint="done" /></label>
+    ${chips.length ? `<div class="chips">${chips.map((n) => `<button class="chip" type="button" data-n="${n}">${signed(n)}</button>`).join('')}</div>` : ''}
+    <div class="macro-boxes">${MACROS.map((m) => `<label class="field" data-m="${m}"><span>${MACRO_NAMES[m]} (g)</span>
+      <input type="number" inputmode="numeric" min="0" data-k="${m}" enterkeyhint="done" /><small></small></label>`).join('')}</div>
+    <div class="split-bar" aria-hidden="true">${MACROS.map((m) => `<i data-m="${m}"></i>`).join('')}</div>
+    <p class="macro-check" role="status"></p>
+    <div class="macro-fix" hidden>
+      <button class="btn" type="button" data-fix="kcal"></button>
+      <button class="btn" type="button" data-fix="macros"></button>
+    </div>`;
+  const box = (k) => $(`input[data-k="${k}"]`, slot);
+  const KEYS = ['kcal', ...MACROS];
+  let base = null; // the saved targets being shown
+  let typed = false; // a macro was typed by hand
+  const value = () => Object.fromEntries(KEYS.map((k) => [k, Math.round(num(box(k).value))]));
+  const filled = () => KEYS.every((k) => box(k).value.trim() !== '') && value().kcal > 0;
+  const ok = () => filled() && addsUp(value());
+  const fill = (t) => { for (const k of KEYS) box(k).value = t[k]; };
+  const update = () => {
+    const t = value();
+    const sum = macroKcal(t);
+    const split = splitOf(t);
+    for (const m of MACROS) {
+      $(`.field[data-m="${m}"] small`, slot).textContent = `${split[m]}%`;
+      $(`.split-bar i[data-m="${m}"]`, slot).style.flexGrow = split[m];
+    }
+    const off = sum - t.kcal;
+    const check = $('.macro-check', slot);
+    const bad = filled() && !ok();
+    check.classList.toggle('bad', bad);
+    check.textContent = !filled() ? 'Fill in calories and all three macros.'
+      : bad ? `These macros make ${kcalFmt(sum)} kcal, ${kcalFmt(Math.abs(off))} ${off > 0 ? 'over' : 'short of'} ${kcalFmt(t.kcal)}.`
+        : `Adds up: these macros make ${kcalFmt(sum)} kcal.`;
+    $('.macro-fix', slot).hidden = !bad || !sum;
+    $('[data-fix="kcal"]', slot).textContent = `Set calories to ${kcalFmt(sum)}`;
+    $('[data-fix="macros"]', slot).textContent = `Fit macros to ${kcalFmt(t.kcal)}`;
+    onChange(ok());
+  };
+  const kcalChanged = () => {
+    if (follow && !typed) fill({ ...follow(value().kcal), kcal: box('kcal').value });
+    update();
+  };
+  box('kcal').addEventListener('input', kcalChanged);
+  for (const m of MACROS) box(m).addEventListener('input', () => { typed = true; update(); });
+  $$('input', slot).forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') i.blur(); }));
+  $$('.chip', slot).forEach((c) => c.addEventListener('click', () => {
+    box('kcal').value = Math.max(0, value().kcal + Number(c.dataset.n)); // tap again to add more
+    kcalChanged();
+  }));
+  $('[data-fix="kcal"]', slot).addEventListener('click', () => { box('kcal').value = macroKcal(value()); update(); });
+  $('[data-fix="macros"]', slot).addEventListener('click', () => { fill(scaleTargets(value(), value().kcal)); update(); });
+  return {
+    value,
+    /** Show saved targets. byHand = the macros were chosen, so changing the calories leaves them alone. */
+    set(t, byHand = false) {
+      base = t;
+      typed = byHand;
+      fill(t);
+      update();
+    },
+    changed: () => base !== null && KEYS.some((k) => box(k).value !== String(base[k])),
+  };
+}
+
 // ---------- target for one day ----------------------------------------------
-/** Calories and macro grams for a date: the usual targets plus that day's adjustment, at the same % split. */
+/** Calories and macro grams for a date: its own if set, otherwise the usual ones plus that day's change. */
 function targetsFor(date) {
-  return adjustedTargets(settings.targets, store.getDayAdjust()[date] || 0);
+  return dayTarget(settings.targets, store.getDayAdjust()[date], store.getDayTargets()[date]);
 }
 
 function adjustSheet() {
   const date = viewDate;
-  const usual = settings.targets.kcal;
-  const start = targetsFor(date).kcal;
+  const usual = settings.targets;
+  const custom = Boolean(store.getDayTargets()[date]);
+  const usualAt = (kcal) => dayTarget(usual, kcal - usual.kcal);
   const root = openSheet(`
     <h3>Adjust target</h3>
-    <p class="sub">${esc(dateText(date))} only. Your usual target is ${kcalFmt(usual)} kcal.</p>
-    <label class="field"><span>Calories for this day</span>
-      <input type="number" inputmode="numeric" min="0" id="dtKcal" value="${start}" enterkeyhint="done" /></label>
-    <div class="chips">${[-300, -200, -100, 100, 200, 300, 500].map((n) => `<button class="chip" type="button" data-n="${n}">${signed(n)}</button>`).join('')}</div>
-    <div class="preview" id="dtPreview"></div>
-    <p class="hint" id="dtNote"></p>
+    <p class="sub">${esc(dateText(date))} only. Your usual target is ${kcalFmt(usual.kcal)} kcal.</p>
+    <div id="dtForm"></div>
+    <p class="hint">Changing the calories scales the macros to match, until you type your own.</p>
     <button class="btn primary" id="dtSave">Save</button>
-    ${start !== usual ? '<button class="btn ghost wide" id="dtReset">Back to usual target</button>' : ''}`);
-  const input = $('#dtKcal', root);
-  const value = () => Math.round(num(input.value));
-  const update = () => {
-    const kcal = value();
-    $('#dtPreview', root).innerHTML = previewHtml({ kcal, ...gramsFor(kcal, currentSplit()) });
-    $('#dtNote', root).textContent = `${kcal === usual ? 'Same as usual' : `${signed(kcal - usual)} kcal vs usual`}. Macros keep the same % split.`;
-    $('#dtSave', root).disabled = kcal <= 0;
-  };
-  const save = (kcal) => {
-    store.setDayAdjust(date, kcal - usual);
+    ${custom || store.getDayAdjust()[date] ? '<button class="btn ghost wide" id="dtReset">Back to usual target</button>' : ''}`);
+  const form = targetForm($('#dtForm', root), {
+    label: 'Calories for this day',
+    chips: [-300, -200, -100, 100, 200, 300, 500],
+    follow: usualAt,
+    onChange: (ok) => { $('#dtSave', root).disabled = !ok; },
+  });
+  form.set(targetsFor(date), custom);
+  const save = (t) => {
+    const scaled = usualAt(t.kcal);
+    // Only macros that differ from the usual mix are kept for the day; a plain ±kcal still follows the usual target.
+    store.setDayTarget(date, MACROS.every((m) => t[m] === scaled[m]) ? { change: t.kcal - usual.kcal } : { exact: t });
     closeSheet();
     renderToday();
-    toast(kcal === usual ? `${dateText(date)}: back to ${kcalFmt(usual)} kcal` : `${dateText(date)}: target is ${kcalFmt(kcal)} kcal`);
+    toast(`${dateText(date)}: target is ${kcalFmt(t.kcal)} kcal`);
   };
-  input.addEventListener('input', update);
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
-  $$('.chip', root).forEach((c) => c.addEventListener('click', () => {
-    input.value = Math.max(0, value() + Number(c.dataset.n)); // tap again to add more
-    update();
-  }));
-  $('#dtSave', root).addEventListener('click', () => save(value()));
-  $('#dtReset', root)?.addEventListener('click', () => save(usual));
-  update();
+  $('#dtSave', root).addEventListener('click', () => save(form.value()));
+  $('#dtReset', root)?.addEventListener('click', () => {
+    store.setDayTarget(date);
+    closeSheet();
+    renderToday();
+    toast(`${dateText(date)}: back to ${kcalFmt(usual.kcal)} kcal`);
+  });
 }
 $('#adjustBtn').addEventListener('click', adjustSheet);
 
@@ -1919,52 +1992,20 @@ $('#wkNext').addEventListener('click', () => { weekOffset += 1; renderWeek(); })
 $('#wkLabel').addEventListener('click', () => { weekOffset = 0; renderWeek(); });
 
 // ---------- settings --------------------------------------------------------
-const currentSplit = () => splitOf(settings.targets);
-
-function applyTargets(kcal, split) {
-  settings.targets = { kcal, split, ...gramsFor(kcal, split) };
+const goalForm = targetForm($('#goalForm'), {
+  label: 'Calories',
+  onChange: (ok) => { $('#goalSave').disabled = !ok || !goalForm.changed(); },
+});
+$('#goalSave').addEventListener('click', () => {
+  settings.targets = goalForm.value();
   store.saveSettings(settings);
-  renderTargets();
+  goalForm.set(settings.targets);
   renderToday();
-}
-
-/** Set one macro's %, and spread the change over the other two in proportion to their current shares. */
-function rebalance(split, m, v) {
-  const others = MACROS.filter((x) => x !== m);
-  const rest = 100 - v;
-  const cur = others.reduce((a, x) => a + split[x], 0);
-  const out = { ...split, [m]: v };
-  const first = cur ? Math.round((rest * split[others[0]]) / cur) : Math.round(rest / 2);
-  out[others[0]] = first;
-  out[others[1]] = rest - first;
-  return out;
-}
-
-function renderTargets() {
-  const { kcal } = settings.targets;
-  const split = currentSplit();
-  const g = gramsFor(kcal, split);
-  if (document.activeElement !== $('#tKcal')) $('#tKcal').value = kcal;
-  for (const m of MACROS) {
-    const row = $(`.macro-slider[data-m="${m}"]`);
-    const range = $('input', row);
-    if (document.activeElement !== range) range.value = split[m];
-    row.style.setProperty('--fill', split[m] + '%');
-    $('b', row).textContent = g[m];
-    $('small', row).textContent = `${split[m]}% · ${(g[m] * KCAL_PER_G[m]).toLocaleString()} kcal`;
-    $(`#splitBar i[data-m="${m}"]`).style.flexGrow = split[m];
-  }
-  const total = g.protein * 4 + g.carbs * 4 + g.fat * 9;
-  $('#splitSum').textContent = `${g.protein}×4 + ${g.carbs}×4 + ${g.fat}×9 = ${total.toLocaleString()} kcal (target ${kcal.toLocaleString()})`;
-}
+  toast('Daily targets saved');
+});
 
 function renderSettings() {
-  // Bring older saved targets in line so the grams match the calories.
-  const t = settings.targets;
-  const split = currentSplit();
-  const g = gramsFor(t.kcal, split);
-  if (!t.split || MACROS.some((m) => t[m] !== g[m])) applyTargets(t.kcal, split);
-  else renderTargets();
+  if (!goalForm.changed()) goalForm.set(settings.targets); // keep numbers that aren't saved yet
   $('#apiKey').value = settings.apiKey;
   $('#ocrMode').value = settings.ocrMode;
   $('#weekStart').value = String(settings.weekStart ?? 0);
@@ -1972,19 +2013,6 @@ function renderSettings() {
   $('#learnStats').textContent = s.scans
     ? `Remembered ${s.scans} scan${s.scans === 1 ? '' : 's'} (${s.corrected} corrected by you)${s.patterns ? `, ${s.patterns} repeated misread pattern${s.patterns === 1 ? '' : 's'} learned` : ''}.`
     : 'Nothing learned yet. Scan a label and fix any wrong numbers before saving.';
-}
-$('#tKcal').addEventListener('input', (e) => {
-  const kcal = Math.round(num(e.target.value));
-  if (kcal > 0) applyTargets(kcal, currentSplit());
-});
-$('#tKcal').addEventListener('change', () => renderTargets());
-for (const m of MACROS) {
-  $(`.macro-slider[data-m="${m}"] input`).addEventListener('input', (e) => {
-    const next = rebalance(currentSplit(), m, Math.round(num(e.target.value)));
-    applyTargets(settings.targets.kcal, next);
-    // Keep the other sliders in step while this one is being dragged.
-    for (const x of MACROS) if (x !== m) $(`.macro-slider[data-m="${x}"] input`).value = next[x];
-  });
 }
 $('#apiKey').addEventListener('change', (e) => {
   settings.apiKey = e.target.value.trim();
@@ -2019,6 +2047,7 @@ $('#importInput').addEventListener('change', async (e) => {
   try {
     store.importAll(await file.text());
     settings = store.getSettings();
+    goalForm.set(settings.targets);
     renderAll();
     toast('Backup imported');
   } catch (err) {
