@@ -86,7 +86,9 @@ The search box on **Add** looks through your saved foods, everything you've logg
 ## Meals and copying
 Entries are grouped into Breakfast / Lunch / Dinner / Snacks. Copy single items or whole meals from any other day, and copies stay editable.
 
-**Planning ahead:** on Today, tap › to go to tomorrow and beyond. Add or copy meals there, and use **Adjust** to change that day's calories in advance. Tap the date to come back to today. When the day arrives, planned meals count as eaten, so change or delete anything you didn't have. The Week tab can go to future weeks too. It shows planned calories separately from what you've eaten.
+**Planning ahead:** on Today, tap › to go to tomorrow and beyond. Add or copy meals there, and use **Adjust** to change that day's calories in advance. Tap the date to come back to today. When the day arrives, tick each food as you eat it. The Week tab can go to future weeks too. It shows planned calories separately from what you've eaten.
+
+**Eaten or planned:** each food on Today has a circle to tap once you've eaten it. The switch at the top changes the calories, macros and meal totals between **Eaten** (ticked foods only) and **All entries**. New foods start unticked, except on past days, where they start as eaten. The Week tab counts ticked foods only and shows the rest of today and the days ahead as planned.
 
 See `PLAN.md` for the design and data sources.
 

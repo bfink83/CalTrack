@@ -9,7 +9,8 @@ export const config = { path: '/mcp' };
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const INSTRUCTIONS = `CalTrack is the user's calorie and macro log. Dates are in the user's own time zone; get_day with no date gives today.
 To log food, search_foods first and use the user's own foods when they fit. Estimate only when nothing fits, and say so.
-Before changing or deleting something, get the ids from get_day. After a change, tell the user the new total and what is left.
+Before changing or deleting something, get the ids from get_day. Each entry is either eaten or only planned: set eaten to match what the user said, and use update_entry to tick a planned one once they have eaten it.
+After a change, tell the user what they have eaten and what is left, and mention planned food separately.
 The app on the user's phone gets changes when it is open and online. Anything logged on the phone while it was offline may not be here yet.`;
 
 /** The account id for a request's access token, or null. */
