@@ -1,6 +1,6 @@
 import { groundBeefPer100, scaleBy, round1, BEEF_MIN_FAT, BEEF_MAX_FAT } from './foods.js';
 import * as store from './store.js';
-import { MEALS, MACROS, mealForHour, num, totals, makeEntry, macroKcal, addsUp, splitOf, scaleTargets, dayTarget } from './model.js';
+import { MEALS, MACROS, mealForHour, num, totals, startsEaten, isEaten, makeEntry, macroKcal, addsUp, splitOf, scaleTargets, dayTarget } from './model.js';
 import * as sync from './sync.js';
 import { loadImage, cropToCanvas, warpQuad, canvasToBase64, scanWithClaude, scanOffline, energyCheck } from './scan.js';
 import { loadUsda, searchUsda, searchLocal, historyFoods, fromEntry, myFoods, builtinFoods } from './search.js';
@@ -117,7 +117,9 @@ const plural = (word, n) => (n === 1 || /\s/.test(word) || /s$/.test(word) && !/
 
 function entryLi(e) {
   const amt = amountText(e);
-  return `<li data-id="${e.id}">
+  const eaten = isEaten(e, viewDate, store.todayKey());
+  return `<li data-id="${e.id}"${eaten ? '' : ' class="planned"'}>
+    ${isFuture(viewDate) ? '' : `<button class="eat" type="button" role="checkbox" aria-checked="${eaten}" aria-label="Eaten: ${esc(e.name)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>`}
     <div class="li-main">
       <div class="li-name">${esc(e.name)}</div>
       <div class="li-sub">${amt ? esc(amt) + ' · ' : ''}${e.kcalOnly ? 'calories only' : `<span class="dot p"></span>${fmt(e.protein)}P<span class="dot c"></span>${fmt(e.carbs)}C<span class="dot f"></span>${fmt(e.fat)}F`}</div>
@@ -457,7 +459,16 @@ function renderToday() {
   $('#dateLabel').textContent = dateText(viewDate);
 
   const entries = store.getLog(viewDate);
-  const t = totals(entries);
+  // A future day has nothing eaten, so it always adds up everything and has no switch.
+  const all = planning || settings.dayView === 'all';
+  const counts = (e) => all || isEaten(e, viewDate, store.todayKey());
+  $('#daySeg').hidden = planning;
+  $$('#daySeg .seg-btn').forEach((b) => {
+    const on = b.dataset.v === (all ? 'all' : 'eaten');
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-checked', String(on));
+  });
+  const t = totals(entries.filter(counts));
   const tg = targetsFor(viewDate);
   const adj = tg.kcal - settings.targets.kcal;
   const custom = Boolean(store.getDayTargets()[viewDate]);
@@ -484,7 +495,7 @@ function renderToday() {
   const isToday = viewDate === store.todayKey();
   $('#meals').innerHTML = MEALS.map((meal) => {
     const list = entries.filter((e) => mealOf(e) === meal);
-    const mt = totals(list);
+    const mt = totals(list.filter(counts));
     return `<section class="meal" data-meal="${meal}">
       <div class="meal-head">
         <h2 class="section-title">${meal}${list.length ? ` <small>${Math.round(mt.kcal)} kcal · ${fmt(mt.protein)}P ${fmt(mt.carbs)}C ${fmt(mt.fat)}F</small>` : ''}</h2>
@@ -498,7 +509,13 @@ function renderToday() {
   }).join('');
   $('#emptyLog').hidden = entries.length > 0;
   $('#emptyLogText').textContent = planning ? 'Nothing planned yet.' : 'Nothing logged yet.';
-  $$('#meals li').forEach((li) => li.addEventListener('click', () => editEntrySheet(li.dataset.id)));
+  $$('#meals li').forEach((li) => {
+    li.addEventListener('click', () => editEntrySheet(li.dataset.id));
+    $('.eat', li)?.addEventListener('click', (ev) => {
+      ev.stopPropagation(); // the rest of the row opens the entry
+      updateEntry(li.dataset.id, { eaten: ev.currentTarget.getAttribute('aria-checked') !== 'true' });
+    });
+  });
   $$('#meals .meal').forEach((sec) => {
     const meal = sec.dataset.meal;
     $('[data-act="add"]', sec).addEventListener('click', () => {
@@ -511,6 +528,12 @@ function renderToday() {
     });
   });
 }
+
+$$('#daySeg .seg-btn').forEach((b) => b.addEventListener('click', () => {
+  settings.dayView = b.dataset.v;
+  store.saveSettings(settings);
+  renderToday();
+}));
 
 // ---------- targets: calories and macro boxes ---------------------------------
 const MACRO_NAMES = { protein: 'Protein', carbs: 'Carbs', fat: 'Fat' };
@@ -634,10 +657,11 @@ $('#adjustBtn').addEventListener('click', adjustSheet);
 function addEntry(entry, { date = viewDate, quiet = false } = {}) {
   const entries = store.getLog(date);
   const meal = entry.meal || currentMeal;
-  entries.push({ ...entry, id: store.uid(), time: Date.now(), meal });
+  const today = store.todayKey();
+  entries.push({ ...entry, id: store.uid(), time: Date.now(), meal, eaten: startsEaten(date, today) });
   store.saveLog(date, entries);
   renderToday();
-  if (!quiet) toast(`${isFuture(date) ? 'Planned' : 'Logged'} ${entry.name} · ${Math.round(entry.kcal)} kcal → ${meal}`);
+  if (!quiet) toast(`${date > today ? 'Planned' : date === today ? 'Added' : 'Logged'} ${entry.name} · ${Math.round(entry.kcal)} kcal → ${meal}`);
 }
 
 function updateEntry(id, patch) {
@@ -656,7 +680,8 @@ function deleteEntry(id) {
 function copyEntries(list, toDate, meal) {
   if (!list.length) return;
   const entries = store.getLog(toDate);
-  for (const e of list) entries.push({ ...e, id: store.uid(), time: Date.now(), meal: meal || mealOf(e) });
+  const eaten = startsEaten(toDate, store.todayKey()); // the original's tick isn't copied
+  for (const e of list) entries.push({ ...e, id: store.uid(), time: Date.now(), meal: meal || mealOf(e), eaten });
   store.saveLog(toDate, entries);
   renderToday();
   const where = toDate === viewDate ? '' : ` to ${dateText(toDate).toLowerCase()}`;
@@ -1858,7 +1883,7 @@ function reviewSheet({ prefill, photo, fromScan = false }) {
 // Weekly goal = the calorie targets of the days you count, added up (a day adjusted on Today
 // brings its own target). Over/under so far is
 // spread across the counted days that are left, so one big day can be evened out.
-// Meals planned for days ahead are shown as planned; they count as eaten once their day comes.
+// Only entries ticked as eaten count. Unticked ones for today and the days ahead are shown as planned.
 let weekOffset = 0; // 0 = this week, -1 = last week, 1 = next week, …
 const keyToDate = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
 const kcalFmt = (n) => Math.round(n).toLocaleString();
@@ -1877,15 +1902,19 @@ function weekData() {
   const target = settings.targets.kcal;
   const days = weekDays().map((k) => {
     const entries = store.getLog(k);
-    const kcal = totals(entries).kcal;
+    const eatenList = entries.filter((e) => isEaten(e, k, today));
     const when = k < today ? 'past' : k === today ? 'today' : 'future';
-    const auto = when === 'past' ? entries.length > 0 : true;
-    return { k, kcal, target: targetsFor(k).kcal, logged: entries.length > 0, when, on: overrides[k] ?? auto };
+    const kcal = totals(when === 'future' ? entries : eatenList).kcal;
+    const unticked = entries.length - eatenList.length;
+    const planned = when === 'past' ? 0 : totals(entries).kcal - totals(eatenList).kcal;
+    const logged = when === 'future' ? entries.length > 0 : eatenList.length > 0;
+    const auto = when === 'past' ? logged : true;
+    return { k, kcal, planned, unticked, target: targetsFor(k).kcal, logged, when, on: overrides[k] ?? auto };
   });
   const counted = days.filter((d) => d.on);
   const goal = counted.reduce((a, d) => a + d.target, 0);
   const eaten = counted.reduce((a, d) => a + (d.when === 'future' ? 0 : d.kcal), 0);
-  const planned = counted.reduce((a, d) => a + (d.when === 'future' ? d.kcal : 0), 0);
+  const planned = counted.reduce((a, d) => a + d.planned, 0);
   const past = counted.filter((d) => d.when === 'past');
   const pastDiff = past.reduce((a, d) => a + d.kcal - d.target, 0);
   const ahead = counted.filter((d) => d.when !== 'past'); // today + rest of week
@@ -1925,7 +1954,7 @@ function renderWeek() {
     bal.innerHTML = `${w.ahead.length ? 'So far' : 'For the week'}: <b class="${d > 0 ? 'over' : 'under'}">${kcalFmt(Math.abs(d))} kcal ${d > 0 ? 'over' : d < 0 ? 'under' : 'on target'}</b> across ${w.past.length} finished day${w.past.length === 1 ? '' : 's'}.`;
   } else if (w.adjusted) bal.textContent = `Week goal is ${kcalFmt(w.goal)} across ${w.counted.length} day${w.counted.length === 1 ? '' : 's'}, including your adjusted day${w.adjusted === 1 ? '' : 's'}. No finished days yet.`;
   else bal.textContent = `Week goal is ${kcalFmt(w.target)} × ${w.counted.length} day${w.counted.length === 1 ? '' : 's'}. No finished days yet.`;
-  if (w.planned) bal.insertAdjacentHTML('beforeend', ` <b>${kcalFmt(w.planned)} kcal planned</b> for the days ahead, not counted as eaten yet.`);
+  if (w.planned) bal.insertAdjacentHTML('beforeend', ` <b>${kcalFmt(w.planned)} kcal planned</b>, not counted as eaten yet.`);
 
   const plan = $('#wkPlan');
   if (w.perDay != null && w.past.length) {
@@ -1945,12 +1974,15 @@ function renderWeek() {
   $('#wkDays').innerHTML = w.days.map((d) => {
     const dt = keyToDate(d.k);
     const name = d.when === 'today' ? 'Today' : dt.toLocaleDateString(undefined, { weekday: 'long' });
+    const none = d.unticked ? 'Nothing ticked as eaten' : 'Nothing logged';
     let sub;
-    if (!d.on) sub = d.logged ? `${kcalFmt(d.kcal)} kcal ${d.when === 'future' ? 'planned ' : ''}· not counted` : d.when === 'future' ? 'Not counted' : 'Nothing logged · not counted';
-    else if (d.when === 'past') sub = d.logged ? `${signed(d.kcal - d.target)} vs ${kcalFmt(d.target)}` : 'Nothing logged';
+    if (!d.on) sub = d.logged ? `${kcalFmt(d.kcal)} kcal ${d.when === 'future' ? 'planned ' : ''}· not counted` : d.when === 'future' ? 'Not counted' : `${none} · not counted`;
+    else if (d.when === 'past') sub = d.logged ? `${signed(d.kcal - d.target)} vs ${kcalFmt(d.target)}` : none;
     else if (d.when === 'today') sub = w.past.length ? `${kcalFmt(d.kcal)} of ${kcalFmt(w.aimFor(d))} (catch-up)` : `${kcalFmt(d.kcal)} of ${kcalFmt(d.target)}`;
     else if (d.logged) sub = `Planned ${kcalFmt(d.kcal)} of ${kcalFmt(w.aimFor(d))}${w.past.length ? ' (catch-up)' : ''}`;
     else sub = w.past.length ? `Aim for about ${kcalFmt(w.aimFor(d))}` : `Goal ${kcalFmt(d.target)}`;
+    if (d.when === 'today' && d.planned) sub += ` · ${kcalFmt(d.planned)} planned`;
+    if (d.when === 'past' && d.logged && d.unticked) sub += ` · ${d.unticked} not ticked`;
     if (d.on && d.target !== w.target) sub += ` · ${signed(d.target - w.target)} adjusted`;
     const over = d.on && d.when === 'past' && d.logged && d.kcal > d.target;
     return `<li class="${d.on ? '' : 'off'}">
@@ -2046,6 +2078,7 @@ $('#importInput').addEventListener('change', async (e) => {
   if (!file) return;
   try {
     store.importAll(await file.text());
+    store.stampEaten(); // older backups have no eaten ticks
     settings = store.getSettings();
     goalForm.set(settings.targets);
     renderAll();
@@ -2145,6 +2178,7 @@ function renderAll() {
   if (!$('#view-week').hidden) renderWeek();
 }
 
+store.stampEaten();
 renderAll();
 renderBeef();
 renderConnector();

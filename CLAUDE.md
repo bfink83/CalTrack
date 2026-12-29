@@ -54,8 +54,12 @@ from another day, **Weight card**:
   Past days get none until the user adds one. It shows in the card and the chart bubble.
 
 **Planning ahead:** future days work like any other day: entries, Adjust, copy. The weight card is hidden there.
-Planned entries are ordinary log entries with no flag, so they count as eaten once their date arrives.
 Reopening the app on a new day leaves a future day and returns to Today.
+
+**Eaten or planned:** every entry has `eaten`, ticked with the circle on its row. `isEaten()` / `startsEaten()` in `js/model.js` are the rules: new entries
+start unticked, except on past days (nobody plans the past), and nothing on a future day is eaten. The switch at the top of Today (`settings.dayView`)
+picks Eaten or All entries for the ring, macros and meal totals. The Week tab always uses eaten. Future days have no ticks or switch.
+`store.stampEaten()` fills in entries from before this existed: past days = eaten, today and later = not.
 
 **Add:** meal picker, search (My Foods, history, bundled USDA SR Legacy), label scan (Claude vision
 with the user's own API key, or offline Tesseract), Manual entry, **Quick calories**, Recent,
@@ -73,7 +77,7 @@ ground beef card (fat % model), My Foods, Meats & basics.
 - Weekly goal = sum of the counted days' own targets (usual target ± `dayAdjust`). Catch-up is an equal
   shift on every day left, so an adjusted day keeps its change. The checklist of days lets the user drop days
   they didn't log. Past empty days start unticked. Overrides are in `weekInclude`.
-- Goes to future weeks. Entries on future days show as "planned" and stay out of Eaten, Left and the
+- Goes to future weeks. Entries on future days, and unticked ones today, show as "planned" and stay out of Eaten, Left and the
   catch-up number.
 - Shows over/under on finished days, and a **catch-up kcal/day** for the days left (today
   included), with a warning when it means more than a 25% cut.
@@ -105,9 +109,9 @@ ground beef card (fat % model), My Foods, Meats & basics.
 
 | Key | Shape |
 |---|---|
-| `settings` | `{ targets: { kcal, protein, carbs, fat }, apiKey, ocrMode, lastBeefFat, weightUnit, weightRange, weekStart }` |
+| `settings` | `{ targets: { kcal, protein, carbs, fat }, apiKey, ocrMode, lastBeefFat, weightUnit, weightRange, weekStart, dayView }` |
 | `foods` | My Foods `[{ id, name, basis, per100, portions?, unitName? }]` |
-| `log.YYYY-MM-DD` | entries `[{ id, time, meal, name, per100, basis, unit, grams, portion?, qty?, unitName?, kcalOnly?, kcal, protein, carbs, fat }]` (`grams` = g, ml or unit count) |
+| `log.YYYY-MM-DD` | entries `[{ id, time, meal, name, per100, basis, unit, grams, portion?, qty?, unitName?, kcalOnly?, eaten, kcal, protein, carbs, fat }]` (`grams` = g, ml or unit count) |
 | `weights` | `{ date: kg }` body weight (after carried items) |
 | `weighIns` | `{ date: { scale: kg, items: [{ id, name, kg }], time? } }` (`time` = local `HH:MM`; missing on older days) |
 | `carryItems` | `[{ id, name, kg }]` |

@@ -24,6 +24,14 @@ export function totals(entries) {
   );
 }
 
+// ---------- eaten or planned --------------------------------------------------
+// Each entry has eaten: true | false, ticked by the user. Entries from before the check box existed have
+// neither until stampEaten() in store.js fills it in: past days count as eaten, today and later don't.
+/** What a new entry starts as. Food added to a day that is over was eaten; anything else is ticked later. */
+export const startsEaten = (date, today) => date < today;
+/** Nothing on a future day is eaten yet. */
+export const isEaten = (e, date, today) => date <= today && (e.eaten ?? startsEaten(date, today));
+
 /**
  * Build a log entry. amount = { grams, portion?, qty? }: grams is the base amount
  * (g, ml, or number of units for per-unit foods).

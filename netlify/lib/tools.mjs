@@ -2,7 +2,7 @@
 // mcp.mjs loads it, and saves it if anything changed.
 
 import { round1, BUILTIN_FOODS } from '../../js/foods.js';
-import { MEALS, MACROS, addsUp, dayTarget, gramsFor, macroKcal, makeEntry, mealForHour, scaleTargets, splitOf, totals } from '../../js/model.js';
+import { MEALS, MACROS, addsUp, dayTarget, gramsFor, macroKcal, makeEntry, mealForHour, isEaten, scaleTargets, splitOf, startsEaten, totals } from '../../js/model.js';
 import { foodsFromLogs, loadUsda, rankFoods, searchUsda, usdaFood } from '../../js/search.js';
 import { DEFAULT_SETTINGS, uid } from '../../js/store.js';
 import { Refusal } from './data.mjs';
@@ -73,6 +73,14 @@ function textArg(v, name) {
 const mealArg = (v) => (MEALS.includes(v) ? v : fail(`meal must be one of ${MEALS.join(', ')}.`));
 const listArg = (v, name) => (Array.isArray(v) && v.length && v.length <= 50 ? v : fail(`${name} must be a list of 1 to 50 items.`));
 
+/** Whether an entry on this day is eaten. fallback = when Claude didn't say. */
+function eatenArg(v, date, log, fallback) {
+  const { date: today } = log.clock();
+  if (v == null) return date <= today && fallback;
+  if (typeof v !== 'boolean') fail('eaten must be true or false.');
+  return v && date > today ? fail('Food on a future day is planned, so it cannot be eaten yet.') : v;
+}
+
 /** Target macros in grams, or null if none were given. They have to add up to the calories. */
 function macrosArg(a, kcal) {
   const given = MACROS.filter((m) => a[m] != null);
@@ -131,28 +139,33 @@ async function entryFrom(x, log) {
 // ---------- what Claude reads back --------------------------------------------
 const tidy = (t) => ({ kcal: Math.round(t.kcal), protein: round1(t.protein), carbs: round1(t.carbs), fat: round1(t.fat) });
 
-const showEntry = (e) => ({
+const showEntry = (e, eaten) => ({
   id: e.id,
   name: e.name,
+  eaten,
   amount: e.unit === 'unit' ? `${e.grams} × ${e.unitName || 'serving'}` : `${e.grams} ${e.unit || 'g'}`,
   ...(e.kcalOnly ? { kcal: e.kcal, macros: 'not tracked' } : tidy(e)),
 });
 
 function showDay(log, date) {
   const entries = log.entries(date);
-  const eaten = tidy(totals(entries));
-  const target = log.targets(date);
   const { date: today } = log.clock();
+  const total = tidy(totals(entries));
+  const eaten = tidy(totals(entries.filter((e) => isEaten(e, date, today))));
+  const target = log.targets(date);
+  const leftAfter = (t) => tidy(Object.fromEntries(['kcal', ...MACROS].map((k) => [k, target[k] - t[k]])));
   const kg = log.get('weights', {})[date];
   const change = target.kcal - log.usual.kcal;
   return {
     date,
     today,
     ...(date > today ? { note: 'A future day: these meals are planned, not eaten yet.' } : {}),
-    meals: Object.fromEntries(MEALS.map((m) => [m, entries.filter((e) => log.mealOf(e) === m).map(showEntry)]).filter(([, l]) => l.length)),
-    total: eaten,
+    meals: Object.fromEntries(MEALS.map((m) => [m, entries.filter((e) => log.mealOf(e) === m).map((e) => showEntry(e, isEaten(e, date, today)))]).filter(([, l]) => l.length)),
     target,
-    left: tidy(Object.fromEntries(['kcal', ...MACROS].map((k) => [k, target[k] - eaten[k]]))),
+    eaten,
+    left_after_eaten: leftAfter(eaten),
+    all_entries: total,
+    left_after_all_entries: leftAfter(total),
     ...(change ? { target_change_vs_usual: change } : {}),
     ...(log.get('dayTargets', {})[date] ? { target_macros: 'set for this day' } : {}),
     ...(kg ? { weight_kg: kg } : {}),
@@ -177,6 +190,7 @@ function showGoal(log) {
 // ---------- the tools ----------------------------------------------------------
 const DATE = { type: 'string', description: "YYYY-MM-DD in the user's time zone. Left out = today." };
 const MEAL = { type: 'string', enum: MEALS };
+const EATEN = { type: 'boolean', description: 'true if the user has eaten it, false if it is only planned. Not possible on a future day.' };
 const IDS = { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 50, description: 'Entry ids from get_day.' };
 const NUTRITION = {
   type: 'object',
@@ -202,7 +216,7 @@ export const TOOLS = [
   {
     name: 'get_day',
     title: 'See a day',
-    description: 'One day in the log: meals with entry ids, totals, the calorie and macro target, what is left, and weight.',
+    description: 'One day in the log: meals with entry ids and whether each is eaten or only planned, the calorie and macro target, totals and what is left (for eaten food, and for all entries), and weight.',
     annotations: READ,
     inputSchema: schema({ date: DATE }),
     run: (a, log) => showDay(log, dateArg(a.date, log)),
@@ -210,7 +224,7 @@ export const TOOLS = [
   {
     name: 'get_history',
     title: 'See many days',
-    description: 'Totals, target and weight for each day in a range of up to 92 days, plus the usual daily goal. Days with nothing logged and no weight are left out.',
+    description: 'Totals (eaten, and all entries including ones only planned), target and weight for each day in a range of up to 92 days, plus the usual daily goal. Days with nothing logged and no weight are left out.',
     annotations: READ,
     inputSchema: schema({ from: { ...DATE, description: 'First day, YYYY-MM-DD.' }, to: { ...DATE, description: 'Last day, YYYY-MM-DD. Left out = today.' } }, ['from']),
     run(a, log) {
@@ -219,6 +233,7 @@ export const TOOLS = [
       const span = (Date.parse(to) - Date.parse(from)) / 86400000;
       if (span < 0 || span > 91) fail('Ask for 1 to 92 days, with from before to.');
       const weights = log.get('weights', {});
+      const { date: today } = log.clock();
       const days = [];
       for (let i = 0; i <= span; i++) {
         const date = new Date(Date.parse(from) + i * 86400000).toISOString().slice(0, 10);
@@ -226,11 +241,11 @@ export const TOOLS = [
         if (!entries.length && !weights[date]) continue;
         days.push({
           date,
-          ...(entries.length ? { total: tidy(totals(entries)), target_kcal: log.targets(date).kcal } : {}),
+          ...(entries.length ? { eaten: tidy(totals(entries.filter((e) => isEaten(e, date, today)))), all_entries: tidy(totals(entries)), target_kcal: log.targets(date).kcal } : {}),
           ...(weights[date] ? { weight_kg: weights[date] } : {}),
         });
       }
-      return { today: log.clock().date, usual_goal: showGoal(log), days };
+      return { today, usual_goal: showGoal(log), days };
     },
   },
   {
@@ -249,11 +264,12 @@ export const TOOLS = [
   {
     name: 'add_entries',
     title: 'Log food',
-    description: 'Log one or more foods to a day (future days are for planning). For each, give a food_id from search_foods with an amount, or a name, unit, amount and nutrition of your own. When you estimate nutrition, tell the user it is an estimate.',
+    description: 'Log one or more foods to a day (future days are for planning). Set eaten to true when the user says they ate it, false when they are planning. For each, give a food_id from search_foods with an amount, or a name, unit, amount and nutrition of your own. When you estimate nutrition, tell the user it is an estimate.',
     annotations: ADD,
     inputSchema: schema({
       date: DATE,
       meal: { ...MEAL, description: 'Left out = by the time of day now.' },
+      eaten: { ...EATEN, description: EATEN.description + ' Applies to all these entries. Left out = planned, or eaten on a past day.' },
       entries: {
         type: 'array', minItems: 1, maxItems: 50,
         items: schema({
@@ -269,21 +285,23 @@ export const TOOLS = [
     async run(a, log) {
       const date = dateArg(a.date, log);
       const meal = a.meal == null ? mealForHour(log.clock().hour) : mealArg(a.meal);
+      const eaten = eatenArg(a.eaten, date, log, startsEaten(date, log.clock().date));
       const added = [];
-      for (const x of listArg(a.entries, 'entries')) added.push({ ...(await entryFrom(x, log)), id: uid(), time: Date.now(), meal });
+      for (const x of listArg(a.entries, 'entries')) added.push({ ...(await entryFrom(x, log)), id: uid(), time: Date.now(), meal, eaten });
       log.set('log.' + date, [...log.entries(date), ...added]);
-      return { added: added.map(showEntry), meal, day: summary(log, date) };
+      return { added: added.map((e) => showEntry(e, eaten)), meal, day: summary(log, date) };
     },
   },
   {
     name: 'update_entry',
     title: 'Change a logged food',
-    description: 'Change a logged entry: its amount, meal, name, day or nutrition. Only what you give changes.',
+    description: 'Change a logged entry: whether it was eaten, its amount, meal, name, day or nutrition. Only what you give changes.',
     annotations: CHANGE,
     inputSchema: schema({
       date: { ...DATE, description: 'The day the entry is on now. Left out = today.' },
       entry_id: { type: 'string', description: 'From get_day.' },
       amount: { type: 'number', description: "New amount, in the entry's own unit." },
+      eaten: EATEN,
       meal: MEAL,
       name: { type: 'string' },
       nutrition: NUTRITION,
@@ -308,18 +326,19 @@ export const TOOLS = [
       if (a.meal != null) e = { ...e, meal: mealArg(a.meal) };
       if (a.name != null) e = { ...e, name: textArg(a.name, 'name') };
       const to = a.move_to_date == null ? date : dateArg(a.move_to_date, log, 'move_to_date');
+      e = { ...e, eaten: eatenArg(a.eaten, to, log, isEaten(e, date, log.clock().date)) };
       if (to === date) log.set('log.' + date, entries.with(i, e));
       else {
         log.set('log.' + date, entries.filter((x) => x.id !== e.id));
         log.set('log.' + to, [...log.entries(to), { ...e, meal: log.mealOf(e) }]);
       }
-      return { entry: { ...showEntry(e), meal: log.mealOf(e) }, day: summary(log, to) };
+      return { entry: { ...showEntry(e, e.eaten), meal: log.mealOf(e) }, day: summary(log, to) };
     },
   },
   {
     name: 'copy_entries',
     title: 'Copy food to another day',
-    description: 'Copy a whole day, one meal, or chosen entries to another day. The originals stay.',
+    description: 'Copy a whole day, one meal, or chosen entries to another day. The originals stay. Copies start as planned, or eaten on a past day.',
     annotations: ADD,
     inputSchema: schema({
       from_date: { ...DATE, description: 'YYYY-MM-DD.' },
@@ -336,9 +355,10 @@ export const TOOLS = [
       if (a.entry_ids != null) list = pick(list, a.entry_ids, from);
       if (!list.length) fail(`Nothing to copy from ${from}.`);
       const toMeal = a.to_meal == null ? null : mealArg(a.to_meal);
-      const copies = list.map((e) => ({ ...e, id: uid(), time: Date.now(), meal: toMeal || log.mealOf(e) }));
+      const eaten = startsEaten(to, log.clock().date);
+      const copies = list.map((e) => ({ ...e, id: uid(), time: Date.now(), meal: toMeal || log.mealOf(e), eaten }));
       log.set('log.' + to, [...log.entries(to), ...copies]);
-      return { copied: copies.map(showEntry), day: summary(log, to) };
+      return { copied: copies.map((e) => showEntry(e, eaten)), day: summary(log, to) };
     },
   },
   {
@@ -351,7 +371,7 @@ export const TOOLS = [
       const date = dateArg(a.date, log);
       const gone = pick(log.entries(date), a.entry_ids, date);
       log.set('log.' + date, log.entries(date).filter((e) => !gone.some((g) => g.id === e.id)));
-      return { deleted: gone.map(showEntry), day: summary(log, date) };
+      return { deleted: gone.map((e) => showEntry(e, isEaten(e, date, log.clock().date))), day: summary(log, date) };
     },
   },
   {

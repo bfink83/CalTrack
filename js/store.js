@@ -2,6 +2,7 @@
 // still runs (in-memory) if storage is blocked.
 
 import { kindOf, diff, mergeOps, applyOp } from './ops.js';
+import { startsEaten } from './model.js';
 
 const mem = new Map();
 const PREFIX = 'caltrack.';
@@ -43,6 +44,7 @@ export const DEFAULT_SETTINGS = {
   weightUnit: 'kg', // kg | lb
   weightRange: '30', // days shown in the weight trend, or 'all'
   weekStart: 0, // 0 = Sunday, 1 = Monday, 6 = Saturday
+  dayView: 'eaten', // what the top of Today adds up: eaten | all
 };
 
 export function getSettings() {
@@ -73,6 +75,19 @@ function allKeys() {
 /** Every date that has a log, newest first. */
 export function logDates() {
   return allKeys().filter((k) => k.startsWith('log.')).map((k) => k.slice(4)).sort().reverse();
+}
+
+/**
+ * Give entries saved before the eaten check box (or restored from an old backup) an answer, so one that
+ * isn't ticked today doesn't turn into eaten tomorrow.
+ */
+export function stampEaten() {
+  const today = todayKey();
+  for (const date of logDates()) {
+    const entries = getLog(date);
+    if (entries.every((e) => 'eaten' in e)) continue;
+    saveLog(date, entries.map((e) => ('eaten' in e ? e : { ...e, eaten: startsEaten(date, today) })));
+  }
 }
 
 /** Body weight log: { 'YYYY-MM-DD': kg }. Always stored in kg. */
