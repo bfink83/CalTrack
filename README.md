@@ -2,7 +2,7 @@
 
 **A calorie and macro tracker you can update by talking to Claude.**
 
-Tell Claude "log two eggs and a coffee for breakfast" and it finds the foods, adds them to your day and tells you what's left. You can also plan meals ahead, copy yesterday's lunch or change today's target the same way. Everything works by hand in the app too: CalTrack is an installable web app (PWA) that runs offline, and your data stays on your phone unless you turn on the Claude connector.
+Tell Claude "log two eggs and a coffee for breakfast" and it finds the foods, adds them to your day and tells you what's left. It tracks calories, protein, carbs and fat against your targets. You can also plan meals ahead, copy yesterday's lunch or change your calorie plan the same way. Everything works by hand in the app too: CalTrack is an installable web app (PWA) that runs offline, and your data stays on your phone unless you turn on the Claude connector.
 
 **[Try it live](https://caltrack83.netlify.app)** (made for a phone screen).
 
@@ -15,6 +15,7 @@ _Screens show sample data._
 - **Log and plan by chatting.** A remote MCP server gives Claude 12 tools to read days, search foods, log, edit and copy entries, set targets and record weight. It runs on Netlify Functions (Node.js) with OAuth sign-in.
 - **Offline first, with sync that merges.** The phone keeps the main copy and works with no connection. The app and Claude both send per-item changes instead of whole days, so edits made at the same time are merged.
 - **Shared rules.** The app and the MCP server use the same code for meals, entries and targets, so a change made through Claude follows the same rules as one made by hand.
+- **A calorie plan you can change.** Set daily calories and grams of protein, carbs and fat, and the app checks that they add up. Change your usual plan or just one day, such as after a workout. If you only change that day's calories, the macros scale to match.
 - **Planned and eaten are separate.** Fill in future days, then tick each food as you eat it. Totals can show what you've eaten or everything on the day.
 - **Weekly calorie budget.** Shows how far over or under you are and what to eat per day for the rest of the week.
 - **7,000+ foods offline.** The full USDA SR Legacy database is bundled as JSON, built from USDA's CSV export by a Python script (`tools/build_usda.py`). Search needs no API and no connection.
