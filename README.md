@@ -1,29 +1,29 @@
 # CalTrack
 
-**A calorie and macro tracker that reads Israeli nutrition labels from a photo.**
+**A calorie and macro tracker you can update by talking to Claude.**
 
-Israeli nutrition labels are in Hebrew, with a per-100 g column laid out differently from US labels. Point your phone at a label, and CalTrack pulls out the per-100 g calories, protein, carbs and fat, checks that the numbers add up, and logs them. It's an installable web app (PWA) that runs in the browser, and your data stays on your phone unless you turn on the optional Claude connector.
+Tell Claude "log two eggs and a coffee for breakfast" and it finds the foods, adds them to your day and tells you what's left. You can also plan meals ahead, copy yesterday's lunch or change today's target the same way. Everything works by hand in the app too: CalTrack is an installable web app (PWA) that runs offline, and your data stays on your phone unless you turn on the Claude connector.
 
 **[Try it live](https://caltrack83.netlify.app)** (made for a phone screen).
 
-![CalTrack: marking a label for scanning, the daily view, and the weekly budget](docs/images/screens.png)
+![CalTrack: the daily view with macros and weight, and the weekly budget](docs/images/screens.png)
 
 _Screens show sample data._
 
 ## Highlights
 
-- **Two ways to read a label.** Claude vision with structured JSON output reads Hebrew labels reliably for about 1 cent per scan. A free, fully offline path runs Tesseract.js on the phone.
-- **An image pipeline for messy photos.** You drag four corners onto the table, and the app flattens it into a straight-on rectangle. It then straightens skew, thresholds out glare and shadow, and erases grid lines before OCR.
-- **Finds rows by their Hebrew names** (אנרגיה, חלבונים, סך הפחמימות, סך השומנים), so row order on the label doesn't matter.
-- **Validates its own output.** A calorie check (kcal ≈ 4P + 4C + 9F) picks between candidate readings and repairs dropped decimal points ("33" becomes 3.3). It leaves a value blank rather than guess.
-- **Learns from your corrections.** It remembers what it misread and what you saved. Scanning the same product again fills in your fixes, and digit swaps you've corrected before are tried automatically.
+- **Log and plan by chatting.** A remote MCP server gives Claude 12 tools to read days, search foods, log, edit and copy entries, set targets and record weight. It runs on Netlify Functions (Node.js) with OAuth sign-in.
+- **Offline first, with sync that merges.** The phone keeps the main copy and works with no connection. The app and Claude both send per-item changes instead of whole days, so edits made at the same time are merged.
+- **Shared rules.** The app and the MCP server use the same code for meals, entries and targets, so a change made through Claude follows the same rules as one made by hand.
+- **Planned and eaten are separate.** Fill in future days, then tick each food as you eat it. Totals can show what you've eaten or everything on the day.
+- **Weekly calorie budget.** Shows how far over or under you are and what to eat per day for the rest of the week.
 - **7,000+ foods offline.** The full USDA SR Legacy database is bundled as JSON, built from USDA's CSV export by a Python script (`tools/build_usda.py`). Search needs no API and no connection.
-- **Daily, weekly and weight tracking.** Macro targets that always sum to your calorie goal, a weekly calorie budget that tells you what to eat for the rest of the week, and a weight log with trend lines and a 7-day average.
-- **A Claude connector.** An optional remote MCP server lets you tell Claude what you ate and have it logged. The phone still works offline: both sides send per-item changes, so edits made at the same time are merged.
+- **Weight log** with trend lines and a 7-day average.
+- **Experimental: label scanning.** Reads Hebrew nutrition labels from a photo, using Claude vision with structured output or Tesseract.js on the phone. Results vary with the photo, so you confirm the numbers before anything is saved.
 
 ## Tech
 
-Vanilla JavaScript (ES modules), HTML and CSS, with no framework and no build step. localStorage for data, a service worker for offline use, Tesseract.js for on-device OCR, the Anthropic API for vision, and Python for the data build. Netlify Functions and Netlify Blobs for the optional connector. Deployed on Netlify. About 3,700 lines of JS and Python.
+Vanilla JavaScript (ES modules), HTML and CSS, with no framework and no build step. localStorage for data and a service worker for offline use. Node.js on Netlify Functions, with Netlify Blobs for storage, for the Claude connector. The Anthropic API and Tesseract.js for label scanning, and Python for the food data build. Built with Claude Code.
 
 ## Project layout
 
@@ -72,8 +72,10 @@ It's off by default. Turning it on keeps a copy of your meals, foods, targets an
 
 To run the connector locally, use `npx netlify dev`.
 
-## Label scanning
-- **Claude (recommended):** paste an API key from https://console.anthropic.com in Settings. It reads Hebrew labels reliably for about 1¢ per scan. The key stays on this device.
+## Label scanning (experimental)
+Scanning works on some labels and not others. Typing the numbers in, or asking Claude to log the food, is more dependable.
+
+- **Claude (more accurate):** paste an API key from https://console.anthropic.com in Settings. It costs about 1¢ per scan. The key stays on this device.
 - **Offline (free):** runs on the phone. Crop tightly to the table; it finds rows by their Hebrew names and checks calories against the macros. Glare, steep angles or curved cartons can still cause blanks, so use Retry, Re-crop, or type the numbers in.
 
 Either way you confirm the numbers before anything is saved. Every scanned product is kept in **My Foods**, so you scan each product once.
